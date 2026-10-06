@@ -500,6 +500,308 @@ static void ovrEgl_DestroyContext(ovrEgl *egl) {
 /*
 ================================================================================
 
+ovrGeometry
+
+================================================================================
+*/
+
+typedef struct {
+    GLint Index;
+    GLint Size;
+    GLenum Type;
+    GLboolean Normalized;
+    GLsizei Stride;
+    const GLvoid *Pointer;
+} ovrVertexAttribPointer;
+
+#define MAX_VERTEX_ATTRIB_POINTERS 3
+
+typedef struct {
+    GLuint VertexBuffer;
+    GLuint IndexBuffer;
+    GLuint VertexArrayObject;
+    int VertexCount;
+    int IndexCount;
+    ovrVertexAttribPointer VertexAttribs[MAX_VERTEX_ATTRIB_POINTERS];
+} ovrGeometry;
+
+enum VertexAttributeLocation {
+    VERTEX_ATTRIBUTE_LOCATION_POSITION,
+    VERTEX_ATTRIBUTE_LOCATION_COLOR,
+    VERTEX_ATTRIBUTE_LOCATION_UV,
+    VERTEX_ATTRIBUTE_LOCATION_TRANSFORM
+};
+
+typedef struct {
+    enum VertexAttributeLocation location;
+    const char *name;
+} ovrVertexAttribute;
+
+static ovrVertexAttribute ProgramVertexAttributes[] = {
+        {VERTEX_ATTRIBUTE_LOCATION_POSITION, "vertexPosition"},
+        {VERTEX_ATTRIBUTE_LOCATION_COLOR,    "vertexColor"},
+        {VERTEX_ATTRIBUTE_LOCATION_UV,       "vertexUv"},
+};
+
+/*
+================================================================================
+
+ovrFramebuffer
+
+================================================================================
+*/
+
+typedef struct {
+    int Width;
+    int Height;
+    int Multisamples;
+    uint32_t TextureSwapChainLength;
+    uint32_t TextureSwapChainIndex;
+    ovrSwapChain ColorSwapChain;
+    XrSwapchainImageOpenGLESKHR *ColorSwapChainImage;
+    GLuint *DepthBuffers;
+    GLuint *FrameBuffers;
+} ovrFramebuffer;
+
+static void ovrFramebuffer_Clear(ovrFramebuffer *frameBuffer) {
+    frameBuffer->Width = 0;
+    frameBuffer->Height = 0;
+    frameBuffer->Multisamples = 0;
+    frameBuffer->TextureSwapChainLength = 0;
+    frameBuffer->TextureSwapChainIndex = 0;
+    frameBuffer->ColorSwapChain.Handle = XR_NULL_HANDLE;
+    frameBuffer->ColorSwapChain.Width = 0;
+    frameBuffer->ColorSwapChain.Height = 0;
+    frameBuffer->ColorSwapChainImage = NULL;
+    frameBuffer->DepthBuffers = NULL;
+    frameBuffer->FrameBuffers = NULL;
+}
+
+static bool ovrFramebuffer_Create(
+        XrSession session,
+        ovrFramebuffer *frameBuffer,
+        const GLenum colorFormat,
+        const int width,
+        const int height,
+        const int multisamples) {
+    PFNGLRENDERBUFFERSTORAGEMULTISAMPLEEXTPROC glRenderbufferStorageMultisampleEXT =
+            (PFNGLRENDERBUFFERSTORAGEMULTISAMPLEEXTPROC) eglGetProcAddress(
+                    "glRenderbufferStorageMultisampleEXT");
+    PFNGLFRAMEBUFFERTEXTURE2DMULTISAMPLEEXTPROC glFramebufferTexture2DMultisampleEXT =
+            (PFNGLFRAMEBUFFERTEXTURE2DMULTISAMPLEEXTPROC) eglGetProcAddress(
+                    "glFramebufferTexture2DMultisampleEXT");
+
+    frameBuffer->Width = width;
+    frameBuffer->Height = height;
+    frameBuffer->Multisamples = multisamples;
+
+    GLenum requestedGLFormat = colorFormat;
+
+    // Get the number of supported formats.
+    uint32_t numInputFormats = 0;
+    uint32_t numOutputFormats = 0;
+    OXR(xrEnumerateSwapchainFormats(session, numInputFormats, &numOutputFormats, NULL));
+
+    // Allocate an array large enough to contain the supported formats.
+    numInputFormats = numOutputFormats;
+    int64_t *supportedFormats = (int64_t *) malloc(numOutputFormats * sizeof(int64_t));
+    if (supportedFormats != NULL) {
+        OXR(xrEnumerateSwapchainFormats(
+                session, numInputFormats, &numOutputFormats, supportedFormats));
+    }
+
+    // Verify the requested format is supported.
+    uint64_t selectedFormat = 0;
+    for (uint32_t i = 0; i < numOutputFormats; i++) {
+        if (supportedFormats[i] == requestedGLFormat) {
+            selectedFormat = supportedFormats[i];
+            break;
+        }
+    }
+
+    free(supportedFormats);
+
+    if (selectedFormat == 0) {
+        ALOGE("Format not supported");
+    }
+
+    XrSwapchainCreateInfo swapChainCreateInfo = {XR_TYPE_SWAPCHAIN_CREATE_INFO};
+    swapChainCreateInfo.usageFlags =
+            XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+    swapChainCreateInfo.format = selectedFormat;
+    swapChainCreateInfo.sampleCount = 1;
+    swapChainCreateInfo.width = width;
+    swapChainCreateInfo.height = height;
+    swapChainCreateInfo.faceCount = 1;
+    swapChainCreateInfo.arraySize = 1;
+    swapChainCreateInfo.mipCount = 1;
+
+    // Enable Foveation on this swapchain
+    XrSwapchainCreateInfoFoveationFB swapChainFoveationCreateInfo = {
+            XR_TYPE_SWAPCHAIN_CREATE_INFO_FOVEATION_FB};
+    swapChainCreateInfo.next = &swapChainFoveationCreateInfo;
+
+    frameBuffer->ColorSwapChain.Width = swapChainCreateInfo.width;
+    frameBuffer->ColorSwapChain.Height = swapChainCreateInfo.height;
+
+    // Create the swapchain.
+    OXR(xrCreateSwapchain(session, &swapChainCreateInfo, &frameBuffer->ColorSwapChain.Handle));
+    // Get the number of swapchain images.
+    OXR(xrEnumerateSwapchainImages(
+            frameBuffer->ColorSwapChain.Handle, 0, &frameBuffer->TextureSwapChainLength, NULL));
+    // Allocate the swapchain images array.
+    frameBuffer->ColorSwapChainImage = (XrSwapchainImageOpenGLESKHR *) malloc(
+            frameBuffer->TextureSwapChainLength * sizeof(XrSwapchainImageOpenGLESKHR));
+
+    // Populate the swapchain image array.
+    for (uint32_t i = 0; i < frameBuffer->TextureSwapChainLength; i++) {
+        frameBuffer->ColorSwapChainImage[i].type = XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR;
+        frameBuffer->ColorSwapChainImage[i].next = NULL;
+    }
+    OXR(xrEnumerateSwapchainImages(
+            frameBuffer->ColorSwapChain.Handle,
+            frameBuffer->TextureSwapChainLength,
+            &frameBuffer->TextureSwapChainLength,
+            (XrSwapchainImageBaseHeader *) frameBuffer->ColorSwapChainImage));
+
+    frameBuffer->DepthBuffers =
+            (GLuint *) malloc(frameBuffer->TextureSwapChainLength * sizeof(GLuint));
+    frameBuffer->FrameBuffers =
+            (GLuint *) malloc(frameBuffer->TextureSwapChainLength * sizeof(GLuint));
+
+    for (uint32_t i = 0; i < frameBuffer->TextureSwapChainLength; i++) {
+        // Create the color buffer texture.
+        const GLuint colorTexture = frameBuffer->ColorSwapChainImage[i].image;
+
+        GLenum colorTextureTarget = GL_TEXTURE_2D;
+        GL(glBindTexture(colorTextureTarget, colorTexture));
+        GL(glTexParameteri(colorTextureTarget, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
+        GL(glTexParameteri(colorTextureTarget, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
+        GL(glTexParameteri(colorTextureTarget, GL_TEXTURE_MIN_FILTER, GL_LINEAR));
+        GL(glTexParameteri(colorTextureTarget, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
+        GL(glBindTexture(colorTextureTarget, 0));
+
+        if (multisamples > 1 && glRenderbufferStorageMultisampleEXT != NULL &&
+            glFramebufferTexture2DMultisampleEXT != NULL) {
+            // Create multisampled depth buffer.
+            GL(glGenRenderbuffers(1, &frameBuffer->DepthBuffers[i]));
+            GL(glBindRenderbuffer(GL_RENDERBUFFER, frameBuffer->DepthBuffers[i]));
+            GL(glRenderbufferStorageMultisampleEXT(
+                    GL_RENDERBUFFER, multisamples, GL_DEPTH_COMPONENT24, width, height));
+            GL(glBindRenderbuffer(GL_RENDERBUFFER, 0));
+
+            // Create the frame buffer.
+            // NOTE: glFramebufferTexture2DMultisampleEXT only works with GL_FRAMEBUFFER.
+            GL(glGenFramebuffers(1, &frameBuffer->FrameBuffers[i]));
+            GL(glBindFramebuffer(GL_FRAMEBUFFER, frameBuffer->FrameBuffers[i]));
+            GL(glFramebufferTexture2DMultisampleEXT(
+                    GL_FRAMEBUFFER,
+                    GL_COLOR_ATTACHMENT0,
+                    GL_TEXTURE_2D,
+                    colorTexture,
+                    0,
+                    multisamples));
+            GL(glFramebufferRenderbuffer(
+                    GL_FRAMEBUFFER,
+                    GL_DEPTH_ATTACHMENT,
+                    GL_RENDERBUFFER,
+                    frameBuffer->DepthBuffers[i]));
+            GL(GLenum renderFramebufferStatus = glCheckFramebufferStatus(GL_FRAMEBUFFER));
+            GL(glBindFramebuffer(GL_FRAMEBUFFER, 0));
+            if (renderFramebufferStatus != GL_FRAMEBUFFER_COMPLETE) {
+                ALOGE(
+                        "Incomplete frame buffer object: %s",
+                        GlFrameBufferStatusString(renderFramebufferStatus));
+                return false;
+            }
+        } else {
+            // Create depth buffer.
+            GL(glGenRenderbuffers(1, &frameBuffer->DepthBuffers[i]));
+            GL(glBindRenderbuffer(GL_RENDERBUFFER, frameBuffer->DepthBuffers[i]));
+            GL(glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height));
+            GL(glBindRenderbuffer(GL_RENDERBUFFER, 0));
+
+            // Create the frame buffer.
+            GL(glGenFramebuffers(1, &frameBuffer->FrameBuffers[i]));
+            GL(glBindFramebuffer(GL_DRAW_FRAMEBUFFER, frameBuffer->FrameBuffers[i]));
+            GL(glFramebufferRenderbuffer(
+                    GL_DRAW_FRAMEBUFFER,
+                    GL_DEPTH_ATTACHMENT,
+                    GL_RENDERBUFFER,
+                    frameBuffer->DepthBuffers[i]));
+            GL(glFramebufferTexture2D(
+                    GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colorTexture, 0));
+            GL(GLenum renderFramebufferStatus = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER));
+            GL(glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0));
+            if (renderFramebufferStatus != GL_FRAMEBUFFER_COMPLETE) {
+                ALOGE(
+                        "Incomplete frame buffer object: %s",
+                        GlFrameBufferStatusString(renderFramebufferStatus));
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+static void ovrFramebuffer_Destroy(ovrFramebuffer *frameBuffer) {
+    GL(glDeleteFramebuffers(frameBuffer->TextureSwapChainLength, frameBuffer->FrameBuffers));
+    GL(glDeleteRenderbuffers(frameBuffer->TextureSwapChainLength, frameBuffer->DepthBuffers));
+    OXR(xrDestroySwapchain(frameBuffer->ColorSwapChain.Handle));
+    free(frameBuffer->ColorSwapChainImage);
+
+    free(frameBuffer->DepthBuffers);
+    free(frameBuffer->FrameBuffers);
+
+    ovrFramebuffer_Clear(frameBuffer);
+}
+
+static void ovrFramebuffer_SetCurrent(ovrFramebuffer *frameBuffer) {
+    GL(glBindFramebuffer(
+            GL_DRAW_FRAMEBUFFER, frameBuffer->FrameBuffers[frameBuffer->TextureSwapChainIndex]));
+}
+
+static void ovrFramebuffer_SetNone() {
+    GL(glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0));
+}
+
+static void ovrFramebuffer_Resolve(ovrFramebuffer *frameBuffer) {
+    // Discard the depth buffer, so the tiler won't need to write it back out to memory.
+    const GLenum depthAttachment[1] = {GL_DEPTH_ATTACHMENT};
+    glInvalidateFramebuffer(GL_DRAW_FRAMEBUFFER, 1, depthAttachment);
+
+    // We now let the resolve happen implicitly.
+}
+
+static void ovrFramebuffer_Acquire(ovrFramebuffer *frameBuffer) {
+    // Acquire the swapchain image
+    XrSwapchainImageAcquireInfo acquireInfo = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+    OXR(xrAcquireSwapchainImage(
+            frameBuffer->ColorSwapChain.Handle, &acquireInfo, &frameBuffer->TextureSwapChainIndex));
+
+    XrSwapchainImageWaitInfo waitInfo = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+    waitInfo.timeout = 1000000000; /* timeout in nanoseconds */
+    XrResult res = xrWaitSwapchainImage(frameBuffer->ColorSwapChain.Handle, &waitInfo);
+    int i = 0;
+    while (res == XR_TIMEOUT_EXPIRED) {
+        res = xrWaitSwapchainImage(frameBuffer->ColorSwapChain.Handle, &waitInfo);
+        i++;
+        ALOGV(
+                " Retry xrWaitSwapchainImage %d times due to XR_TIMEOUT_EXPIRED (duration %f seconds)",
+                i,
+                waitInfo.timeout * (1E-9));
+    }
+}
+
+static void ovrFramebuffer_Release(ovrFramebuffer *frameBuffer) {
+    XrSwapchainImageReleaseInfo releaseInfo = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+    OXR(xrReleaseSwapchainImage(frameBuffer->ColorSwapChain.Handle, &releaseInfo));
+}
+
+/*
+================================================================================
+
 ovrTrackedController
 
 ================================================================================
@@ -535,6 +837,12 @@ typedef struct {
     bool CreatedVAOs;
     ovrTrackedController TrackedController[4]; // left aim, left grip, right aim, right grip
 
+    ovrSwapChain CubeMapSwapChain;
+    XrSwapchainImageOpenGLESKHR *CubeMapSwapChainImage;
+    ovrSwapChain EquirectSwapChain;
+    XrSwapchainImageOpenGLESKHR *EquirectSwapChainImage;
+    ovrSwapChain CylinderSwapChain;
+    XrSwapchainImageOpenGLESKHR *CylinderSwapChainImage;
     ovrSwapChain QuadSwapChain;
     XrSwapchainImageOpenGLESKHR *QuadSwapChainImage;
 
@@ -548,6 +856,18 @@ static void ovrScene_Clear(ovrScene *scene) {
         ovrTrackedController_Clear(&scene->TrackedController[i]);
     }
 
+    scene->CubeMapSwapChain.Handle = XR_NULL_HANDLE;
+    scene->CubeMapSwapChain.Width = 0;
+    scene->CubeMapSwapChain.Height = 0;
+    scene->CubeMapSwapChainImage = NULL;
+    scene->EquirectSwapChain.Handle = XR_NULL_HANDLE;
+    scene->EquirectSwapChain.Width = 0;
+    scene->EquirectSwapChain.Height = 0;
+    scene->EquirectSwapChainImage = NULL;
+    scene->CylinderSwapChain.Handle = XR_NULL_HANDLE;
+    scene->CylinderSwapChain.Width = 0;
+    scene->CylinderSwapChain.Height = 0;
+    scene->CylinderSwapChainImage = NULL;
     scene->QuadSwapChain.Handle = XR_NULL_HANDLE;
     scene->QuadSwapChain.Width = 0;
     scene->QuadSwapChain.Height = 0;
@@ -671,6 +991,109 @@ ovrScene_Create(AAssetManager *amgr, XrInstance instance, XrSession session, ovr
 /*
 ================================================================================
 
+ovrRenderer
+
+================================================================================
+*/
+
+typedef struct {
+    ovrFramebuffer FrameBuffer[ovrMaxNumEyes];
+} ovrRenderer;
+
+static void ovrRenderer_Clear(ovrRenderer *renderer) {
+    for (int eye = 0; eye < ovrMaxNumEyes; eye++) {
+        ovrFramebuffer_Clear(&renderer->FrameBuffer[eye]);
+    }
+}
+
+static void ovrRenderer_Create(
+        XrSession session,
+        ovrRenderer *renderer,
+        int suggestedEyeTextureWidth,
+        int suggestedEyeTextureHeight) {
+    // Create the frame buffers.
+    for (int eye = 0; eye < ovrMaxNumEyes; eye++) {
+        ovrFramebuffer_Create(
+                session,
+                &renderer->FrameBuffer[eye],
+                GL_SRGB8_ALPHA8,
+                suggestedEyeTextureWidth,
+                suggestedEyeTextureHeight,
+                NUM_MULTI_SAMPLES);
+    }
+}
+
+static void ovrRenderer_Destroy(ovrRenderer *renderer) {
+    for (int eye = 0; eye < ovrMaxNumEyes; eye++) {
+        ovrFramebuffer_Destroy(&renderer->FrameBuffer[eye]);
+    }
+}
+
+typedef struct {
+    XrMatrix4x4f ViewMatrix[ovrMaxNumEyes];
+    XrMatrix4x4f ProjectionMatrix[ovrMaxNumEyes];
+} ovrSceneMatrices;
+
+static void ovrRenderer_RenderFrame(
+        ovrRenderer *renderer,
+        const ovrScene *scene,
+        const ovrSceneMatrices *sceneMatrices) {
+    // 3D-мир отключен: рендеринг геометрии не требуется, вывод идёт через Quad
+}
+
+static void ovrRenderer_SetFoveation(
+        XrInstance *instance,
+        XrSession *session,
+        ovrRenderer *renderer,
+        XrFoveationLevelFB level,
+        float verticalOffset,
+        XrFoveationDynamicFB dynamic) {
+    PFN_xrCreateFoveationProfileFB pfnCreateFoveationProfileFB;
+    OXR(xrGetInstanceProcAddr(
+            *instance,
+            "xrCreateFoveationProfileFB",
+            (PFN_xrVoidFunction *) (&pfnCreateFoveationProfileFB)));
+
+    PFN_xrDestroyFoveationProfileFB pfnDestroyFoveationProfileFB;
+    OXR(xrGetInstanceProcAddr(
+            *instance,
+            "xrDestroyFoveationProfileFB",
+            (PFN_xrVoidFunction *) (&pfnDestroyFoveationProfileFB)));
+
+    PFN_xrUpdateSwapchainFB pfnUpdateSwapchainFB;
+    OXR(xrGetInstanceProcAddr(
+            *instance, "xrUpdateSwapchainFB", (PFN_xrVoidFunction *) (&pfnUpdateSwapchainFB)));
+
+    for (int eye = 0; eye < ovrMaxNumEyes; eye++) {
+        XrFoveationLevelProfileCreateInfoFB levelProfileCreateInfo = {
+                XR_TYPE_FOVEATION_LEVEL_PROFILE_CREATE_INFO_FB};
+        levelProfileCreateInfo.level = level;
+        levelProfileCreateInfo.verticalOffset = verticalOffset;
+        levelProfileCreateInfo.dynamic = dynamic;
+
+        XrFoveationProfileCreateInfoFB profileCreateInfo = {
+                XR_TYPE_FOVEATION_PROFILE_CREATE_INFO_FB};
+        profileCreateInfo.next = &levelProfileCreateInfo;
+
+        XrFoveationProfileFB foveationProfile;
+
+        pfnCreateFoveationProfileFB(*session, &profileCreateInfo, &foveationProfile);
+
+        XrSwapchainStateFoveationFB foveationUpdateState = {
+                XR_TYPE_SWAPCHAIN_STATE_FOVEATION_FB};
+        foveationUpdateState.profile = foveationProfile;
+
+        pfnUpdateSwapchainFB(
+                renderer->FrameBuffer[eye].ColorSwapChain.Handle,
+                (XrSwapchainStateBaseHeaderFB *) (&foveationUpdateState));
+
+        pfnDestroyFoveationProfileFB(foveationProfile);
+    }
+}
+
+/*
+================================================================================
+
 ovrApp
 
 ================================================================================
@@ -711,6 +1134,7 @@ typedef struct {
     int LayerCount;
 
     bool TouchPadDownLastFrame;
+    ovrRenderer Renderer;
 } ovrApp;
 
 static void ovrApp_Clear(ovrApp *app) {
@@ -743,6 +1167,7 @@ static void ovrApp_Clear(ovrApp *app) {
 
     ovrEgl_Clear(&app->Egl);
     ovrScene_Clear(&app->Scene);
+    ovrRenderer_Clear(&app->Renderer);
 }
 
 static void ovrApp_Destroy(ovrApp *app) {
@@ -1119,16 +1544,6 @@ static LocVel GetSpaceLocVel(XrSpace space, XrTime time) {
  * android_native_app_glue.  It runs in its own thread, with its own
  * event loop for receiving input events and doing other things.
  */
-static void ovrScene_Destroy(ovrScene *scene) {
-    if (scene->QuadSwapChain.Handle != XR_NULL_HANDLE) {
-        OXR(xrDestroySwapchain(scene->QuadSwapChain.Handle));
-    }
-    if (scene->QuadSwapChainImage != NULL) {
-        free(scene->QuadSwapChainImage);
-        scene->QuadSwapChainImage = NULL;
-    }
-    scene->CreatedScene = false;
-}
 void android_main(struct android_app *app) {
     ALOGV("----------------------------------------------------------------");
     ALOGV("android_app_entry()");
@@ -1590,6 +2005,7 @@ void android_main(struct android_app *app) {
         memset(&projections[eye], 0, sizeof(XrView));
         projections[eye].type = XR_TYPE_VIEW;
     }
+
     // Actions
     XrActionSet runningActionSet =
             CreateActionSet(1, "running_action_set", "Action Set used on main loop");
@@ -1902,6 +2318,20 @@ void android_main(struct android_app *app) {
     XrSpace leftControllerGripSpace = XR_NULL_HANDLE;
     XrSpace rightControllerGripSpace = XR_NULL_HANDLE;
 
+    ovrRenderer_Create(
+            appState.Session,
+            &appState.Renderer,
+            appState.ViewConfigurationView[0].recommendedImageRectWidth,
+            appState.ViewConfigurationView[0].recommendedImageRectHeight);
+
+    ovrRenderer_SetFoveation(
+            &appState.Instance,
+            &appState.Session,
+            &appState.Renderer,
+            XR_FOVEATION_LEVEL_HIGH_FB,
+            0,
+            XR_FOVEATION_DYNAMIC_DISABLED_FB);
+
     app->userData = &appState;
     app->onAppCmd = app_handle_cmd;
 
@@ -2021,6 +2451,24 @@ void android_main(struct android_app *app) {
                 projectionCapacityInput,
                 &projectionCountOutput,
                 projections));
+        //
+
+        ovrSceneMatrices sceneMatrices;
+        XrPosef viewTransform[2];
+
+        for (int eye = 0; eye < ovrMaxNumEyes; eye++) {
+            XrPosef xfHeadFromEye = projections[eye].pose;
+            XrPosef xfStageFromEye;
+            XrPosef_Multiply(&xfStageFromEye, &xfStageFromHead, &xfHeadFromEye);
+            XrPosef_Invert(&viewTransform[eye], &xfStageFromEye);
+
+            XrMatrix4x4f_CreateFromRigidTransform(&sceneMatrices.ViewMatrix[eye],
+                                                  &viewTransform[eye]);
+
+            const XrFovf fov = projections[eye].fov;
+            XrMatrix4x4f_CreateProjectionFov(
+                    &sceneMatrices.ProjectionMatrix[eye], GRAPHICS_OPENGL_ES, fov, 0.1f, 0.0f);
+        }
 
         // update input information
         XrAction controller[] = {aimPoseAction, gripPoseAction, aimPoseAction, gripPoseAction};
@@ -2149,9 +2597,52 @@ void android_main(struct android_app *app) {
         // NOTE: Multiple independent layers are allowed, but they need to be added
         // in a depth consistent order.
 
+        XrCompositionLayerProjectionView projection_layer_elements[2] = {
+                {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
+                {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
+
         appState.LayerCount = 0;
         memset(appState.Layers, 0, sizeof(ovrCompositorLayer_Union) * ovrMaxLayerCount);
+        bool shouldRenderWorldLayer = false;
+        bool hasCubeMapBackground = appState.Scene.CubeMapSwapChain.Handle != XR_NULL_HANDLE;
 
+        if (shouldRenderWorldLayer) {
+            ovrRenderer_RenderFrame(&appState.Renderer, &appState.Scene, &sceneMatrices);
+
+            XrCompositionLayerProjection projection_layer = {
+                    XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+            projection_layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+            projection_layer.layerFlags |= XR_COMPOSITION_LAYER_CORRECT_CHROMATIC_ABERRATION_BIT;
+            projection_layer.space = appState.CurrentSpace;
+            projection_layer.viewCount = ovrMaxNumEyes;
+            projection_layer.views = projection_layer_elements;
+
+            for (int eye = 0; eye < ovrMaxNumEyes; eye++) {
+                ovrFramebuffer *frameBuffer = &appState.Renderer.FrameBuffer[eye];
+
+                memset(
+                        &projection_layer_elements[eye], 0,
+                        sizeof(XrCompositionLayerProjectionView));
+                projection_layer_elements[eye].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
+
+                XrPosef_Invert(&projection_layer_elements[eye].pose, &viewTransform[eye]);
+                projection_layer_elements[eye].fov = projections[eye].fov;
+
+                memset(&projection_layer_elements[eye].subImage, 0,
+                       sizeof(XrSwapchainSubImage));
+                projection_layer_elements[eye].subImage.swapchain =
+                        frameBuffer->ColorSwapChain.Handle;
+                projection_layer_elements[eye].subImage.imageRect.offset.x = 0;
+                projection_layer_elements[eye].subImage.imageRect.offset.y = 0;
+                projection_layer_elements[eye].subImage.imageRect.extent.width =
+                        frameBuffer->ColorSwapChain.Width;
+                projection_layer_elements[eye].subImage.imageRect.extent.height =
+                        frameBuffer->ColorSwapChain.Height;
+                projection_layer_elements[eye].subImage.imageArrayIndex = 0;
+            }
+
+            appState.Layers[appState.LayerCount++].Projection = projection_layer;
+        }
 
         float aspect = (float) appState.Scene.QuadSwapChain.Width /
                        (float) appState.Scene.QuadSwapChain.Height;
@@ -2200,9 +2691,11 @@ void android_main(struct android_app *app) {
         OXR(xrEndFrame(appState.Session, &endFrameInfo));
     }
 
+    ovrRenderer_Destroy(&appState.Renderer);
+
 
     free(projections);
-    ovrScene_Destroy(&appState.Scene);
+
     ovrEgl_DestroyContext(&appState.Egl);
 
     OXR(xrDestroySpace(appState.HeadSpace));
