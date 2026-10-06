@@ -1,0 +1,21 @@
+# Временные файлы сборки Gradle и Android Studio
+*.iml
+.gradle/
+local.properties
+.idea/
+.DS_Store
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Скомпилированные бинарники и кэш
+*.apk
+*.aar
+*.a
+*.so
+*.o
+*.obj
+
+# Логи
+*.log
