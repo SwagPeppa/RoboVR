@@ -281,6 +281,20 @@ static void GLCheckErrors(int line) {
 /*
 ================================================================================
 
+ovrSwapChain
+
+================================================================================
+*/
+
+typedef struct {
+    XrSwapchain Handle;
+    int Width;
+    int Height;
+} ovrSwapChain;
+
+/*
+================================================================================
+
 ovrEgl
 
 ================================================================================
@@ -528,500 +542,6 @@ static ovrVertexAttribute ProgramVertexAttributes[] = {
         {VERTEX_ATTRIBUTE_LOCATION_COLOR,    "vertexColor"},
         {VERTEX_ATTRIBUTE_LOCATION_UV,       "vertexUv"},
 };
-
-static void ovrGeometry_Clear(ovrGeometry *geometry) {
-    geometry->VertexBuffer = 0;
-    geometry->IndexBuffer = 0;
-    geometry->VertexArrayObject = 0;
-    geometry->VertexCount = 0;
-    geometry->IndexCount = 0;
-    for (int i = 0; i < MAX_VERTEX_ATTRIB_POINTERS; i++) {
-        memset(&geometry->VertexAttribs[i], 0, sizeof(geometry->VertexAttribs[i]));
-        geometry->VertexAttribs[i].Index = -1;
-    }
-}
-
-static void ovrGeometry_CreateGroundPlane(ovrGeometry *geometry) {
-    typedef struct {
-        float positions[12][4];
-        unsigned char colors[12][4];
-    } ovrCubeVertices;
-
-    static const ovrCubeVertices cubeVertices = {
-            // positions
-            {{4.5f, 0.0f, 4.5f, 1.0f},
-                    {4.5f, 0.0f, -4.5f, 1.0f},
-                    {-4.5f, 0.0f, -4.5f, 1.0f},
-                    {-4.5f, 0.0f, 4.5f, 1.0f},
-
-                    {4.5f, -10.0f, 4.5f, 1.0f},
-                    {4.5f, -10.0f, -4.5f, 1.0f},
-                    {-4.5f, -10.0f, -4.5f, 1.0f},
-                    {-4.5f, -10.0f, 4.5f, 1.0f},
-
-                    {4.5f, 10.0f, 4.5f, 1.0f},
-                    {4.5f, 10.0f, -4.5f, 1.0f},
-                    {-4.5f, 10.0f, -4.5f, 1.0f},
-                    {-4.5f, 10.0f, 4.5f, 1.0f}},
-            // colors
-            {{255,  0,    0,    255},
-                    {0,    255,  0,     255},
-                    {0,     0,    255,   255},
-                    {255,   255,  0,    255},
-
-                    {255,  128,    0,    255},
-                    {0,    255,    255,   255},
-                    {0,     0,      255,   255},
-                    {255,   0,      255,  255},
-
-                    {255,  128,   128,  255},
-                    {128,  255,   128,   255},
-                    {128,   128,   255,   255},
-                    {255,   255,   128,  255}},
-    };
-
-    static const unsigned short cubeIndices[18] = {
-            0,
-            1,
-            2,
-            0,
-            2,
-            3,
-
-            4,
-            5,
-            6,
-            4,
-            6,
-            7,
-
-            8,
-            9,
-            10,
-            8,
-            10,
-            11,
-    };
-
-    geometry->VertexCount = 12;
-    geometry->IndexCount = 18;
-
-    geometry->VertexAttribs[0].Index = VERTEX_ATTRIBUTE_LOCATION_POSITION;
-    geometry->VertexAttribs[0].Size = 4;
-    geometry->VertexAttribs[0].Type = GL_FLOAT;
-    geometry->VertexAttribs[0].Normalized = false;
-    geometry->VertexAttribs[0].Stride = sizeof(cubeVertices.positions[0]);
-    geometry->VertexAttribs[0].Pointer = (const GLvoid *) offsetof(ovrCubeVertices, positions);
-
-    geometry->VertexAttribs[1].Index = VERTEX_ATTRIBUTE_LOCATION_COLOR;
-    geometry->VertexAttribs[1].Size = 4;
-    geometry->VertexAttribs[1].Type = GL_UNSIGNED_BYTE;
-    geometry->VertexAttribs[1].Normalized = true;
-    geometry->VertexAttribs[1].Stride = sizeof(cubeVertices.colors[0]);
-    geometry->VertexAttribs[1].Pointer = (const GLvoid *) offsetof(ovrCubeVertices, colors);
-
-    GL(glGenBuffers(1, &geometry->VertexBuffer));
-    GL(glBindBuffer(GL_ARRAY_BUFFER, geometry->VertexBuffer));
-    GL(glBufferData(GL_ARRAY_BUFFER, sizeof(cubeVertices), &cubeVertices, GL_STATIC_DRAW));
-    GL(glBindBuffer(GL_ARRAY_BUFFER, 0));
-
-    GL(glGenBuffers(1, &geometry->IndexBuffer));
-    GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, geometry->IndexBuffer));
-    GL(glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(cubeIndices), cubeIndices, GL_STATIC_DRAW));
-    GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
-}
-
-static void ovrGeometry_CreateStagePlane(
-        ovrGeometry *geometry,
-        float minx,
-        float minz,
-        float maxx,
-        float maxz) {
-    typedef struct {
-        float positions[12][4];
-        unsigned char colors[12][4];
-    } ovrCubeVertices;
-
-    const ovrCubeVertices cubeVertices = {
-            // positions
-            {{maxx, 0.0f, maxz, 1.0f},
-                    {maxx, 0.0f, minz, 1.0f},
-                    {minx, 0.0f, minz, 1.0f},
-                    {minx, 0.0f, maxz, 1.0f},
-
-                    {maxx, -3.0f, maxz, 1.0f},
-                    {maxx, -3.0f, minz, 1.0f},
-                    {minx, -3.0f, minz, 1.0f},
-                    {minx, -3.0f, maxz, 1.0f},
-
-                    {maxx, 3.0f, maxz, 1.0f},
-                    {maxx, 3.0f, minz, 1.0f},
-                    {minx, 3.0f, minz, 1.0f},
-                    {minx, 3.0f, maxz, 1.0f}},
-            // colors
-            {{128,  0,    0,    255},
-                    {0,    128,  0,    255},
-                    {0,    0,    128,  255},
-                    {128,  128,  0,    255},
-
-                    {128,  64,    0,    255},
-                    {0,    128,   128,  255},
-                    {0,    0,     128,  255},
-                    {128,  0,     128,  255},
-
-                    {128,  64,   64,   255},
-                    {64,   128,  64,   255},
-                    {64,   64,   128,  255},
-                    {128,  128,  64,   255}},
-    };
-
-    static const unsigned short cubeIndices[18] = {
-            0,
-            1,
-            2,
-            0,
-            2,
-            3,
-
-            4,
-            5,
-            6,
-            4,
-            6,
-            7,
-
-            8,
-            9,
-            10,
-            8,
-            10,
-            11,
-    };
-
-    geometry->VertexCount = 12;
-    geometry->IndexCount = 18;
-
-    geometry->VertexAttribs[0].Index = VERTEX_ATTRIBUTE_LOCATION_POSITION;
-    geometry->VertexAttribs[0].Size = 4;
-    geometry->VertexAttribs[0].Type = GL_FLOAT;
-    geometry->VertexAttribs[0].Normalized = false;
-    geometry->VertexAttribs[0].Stride = sizeof(cubeVertices.positions[0]);
-    geometry->VertexAttribs[0].Pointer = (const GLvoid *) offsetof(ovrCubeVertices, positions);
-
-    geometry->VertexAttribs[1].Index = VERTEX_ATTRIBUTE_LOCATION_COLOR;
-    geometry->VertexAttribs[1].Size = 4;
-    geometry->VertexAttribs[1].Type = GL_UNSIGNED_BYTE;
-    geometry->VertexAttribs[1].Normalized = true;
-    geometry->VertexAttribs[1].Stride = sizeof(cubeVertices.colors[0]);
-    geometry->VertexAttribs[1].Pointer = (const GLvoid *) offsetof(ovrCubeVertices, colors);
-
-    GL(glGenBuffers(1, &geometry->VertexBuffer));
-    GL(glBindBuffer(GL_ARRAY_BUFFER, geometry->VertexBuffer));
-    GL(glBufferData(GL_ARRAY_BUFFER, sizeof(cubeVertices), &cubeVertices, GL_STATIC_DRAW));
-    GL(glBindBuffer(GL_ARRAY_BUFFER, 0));
-
-    GL(glGenBuffers(1, &geometry->IndexBuffer));
-    GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, geometry->IndexBuffer));
-    GL(glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(cubeIndices), cubeIndices, GL_STATIC_DRAW));
-    GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
-}
-
-static void ovrGeometry_CreateBox(ovrGeometry *geometry) {
-    typedef struct {
-        float positions[8][4];
-        unsigned char colors[8][4];
-    } ovrCubeVertices;
-
-    static const ovrCubeVertices cubeVertices = {
-            // positions
-            {{-1.0f, -1.0f, -1.0f, 1.0f},
-                    {1.0f, -1.0f, -1.0f, 1.0f},
-                    {-1.0f, 1.0f, -1.0f, 1.0f},
-                    {1.0f, 1.0f, -1.0f, 1.0f},
-
-                    {-1.0f, -1.0f, 1.0f, 1.0f},
-                    {1.0f, -1.0f, 1.0f, 1.0f},
-                    {-1.0f, 1.0f, 1.0f, 1.0f},
-                    {1.0f, 1.0f, 1.0f, 1.0f}},
-            // colors
-            {
-             {255,   0,     0,     255},
-                    {250,  255,   0,     255},
-                    {250,   0,    255,   255},
-                    {255,  255,  0,     255},
-                    {255,   0,     0,    255},
-                    {250,  255,   0,    255},
-                    {250,   0,    255,  255},
-                    {255,  255,  0,    255},
-            },
-    };
-
-    //     6------7
-    //    /|     /|
-    //   2-+----3 |
-    //   | |    | |
-    //   | 4----+-5
-    //   |/     |/
-    //   0------1
-
-    static const unsigned short cubeIndices[36] = {0, 1, 3, 0, 3, 2,
-
-                                                   5, 4, 6, 5, 6, 7,
-
-                                                   4, 0, 2, 4, 2, 6,
-
-                                                   1, 5, 7, 1, 7, 3,
-
-                                                   4, 5, 1, 4, 1, 0,
-
-                                                   2, 3, 7, 2, 7, 6};
-
-    geometry->VertexCount = 8;
-    geometry->IndexCount = 36;
-
-    geometry->VertexAttribs[0].Index = VERTEX_ATTRIBUTE_LOCATION_POSITION;
-    geometry->VertexAttribs[0].Size = 4;
-    geometry->VertexAttribs[0].Type = GL_FLOAT;
-    geometry->VertexAttribs[0].Normalized = false;
-    geometry->VertexAttribs[0].Stride = sizeof(cubeVertices.positions[0]);
-    geometry->VertexAttribs[0].Pointer = (const GLvoid *) offsetof(ovrCubeVertices, positions);
-
-    geometry->VertexAttribs[1].Index = VERTEX_ATTRIBUTE_LOCATION_COLOR;
-    geometry->VertexAttribs[1].Size = 4;
-    geometry->VertexAttribs[1].Type = GL_UNSIGNED_BYTE;
-    geometry->VertexAttribs[1].Normalized = true;
-    geometry->VertexAttribs[1].Stride = sizeof(cubeVertices.colors[0]);
-    geometry->VertexAttribs[1].Pointer = (const GLvoid *) offsetof(ovrCubeVertices, colors);
-
-    GL(glGenBuffers(1, &geometry->VertexBuffer));
-    GL(glBindBuffer(GL_ARRAY_BUFFER, geometry->VertexBuffer));
-    GL(glBufferData(GL_ARRAY_BUFFER, sizeof(cubeVertices), &cubeVertices, GL_STATIC_DRAW));
-    GL(glBindBuffer(GL_ARRAY_BUFFER, 0));
-
-    GL(glGenBuffers(1, &geometry->IndexBuffer));
-    GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, geometry->IndexBuffer));
-    GL(glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(cubeIndices), cubeIndices, GL_STATIC_DRAW));
-    GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
-}
-
-static void ovrGeometry_Destroy(ovrGeometry *geometry) {
-    GL(glDeleteBuffers(1, &geometry->IndexBuffer));
-    GL(glDeleteBuffers(1, &geometry->VertexBuffer));
-
-    ovrGeometry_Clear(geometry);
-}
-
-static void ovrGeometry_CreateVAO(ovrGeometry *geometry) {
-    GL(glGenVertexArrays(1, &geometry->VertexArrayObject));
-    GL(glBindVertexArray(geometry->VertexArrayObject));
-
-    GL(glBindBuffer(GL_ARRAY_BUFFER, geometry->VertexBuffer));
-
-    for (int i = 0; i < MAX_VERTEX_ATTRIB_POINTERS; i++) {
-        if (geometry->VertexAttribs[i].Index != -1) {
-            GL(glEnableVertexAttribArray(geometry->VertexAttribs[i].Index));
-            GL(glVertexAttribPointer(
-                    geometry->VertexAttribs[i].Index,
-                    geometry->VertexAttribs[i].Size,
-                    geometry->VertexAttribs[i].Type,
-                    geometry->VertexAttribs[i].Normalized,
-                    geometry->VertexAttribs[i].Stride,
-                    geometry->VertexAttribs[i].Pointer));
-        }
-    }
-
-    GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, geometry->IndexBuffer));
-
-    GL(glBindVertexArray(0));
-}
-
-static void ovrGeometry_DestroyVAO(ovrGeometry *geometry) {
-    GL(glDeleteVertexArrays(1, &geometry->VertexArrayObject));
-}
-
-/*
-================================================================================
-
-ovrProgram
-
-================================================================================
-*/
-
-#define MAX_PROGRAM_UNIFORMS 8
-#define MAX_PROGRAM_TEXTURES 8
-
-typedef struct {
-    GLuint Program;
-    GLuint VertexShader;
-    GLuint FragmentShader;
-    // These will be -1 if not used by the program.
-    GLint UniformLocation[MAX_PROGRAM_UNIFORMS]; // ProgramUniforms[].name
-    GLint UniformBinding[MAX_PROGRAM_UNIFORMS]; // ProgramUniforms[].name
-    GLint Textures[MAX_PROGRAM_TEXTURES]; // Texture%i
-} ovrProgram;
-
-typedef enum ovrUniformIndex {
-    MODEL_MATRIX,
-    VIEW_PROJ_MATRIX,
-    SCENE_MATRICES,
-} ovrUniformIndex;
-
-typedef enum ovrUniformType {
-    VECTOR4,
-    MATRIX4X4,
-    INTEGER,
-    BUFFER,
-} ovrUniformType;
-
-typedef struct {
-    ovrUniformIndex index;
-    ovrUniformType type;
-    const char *name;
-} ovrUniform;
-
-static ovrUniform ProgramUniforms[] = {
-        {MODEL_MATRIX,     MATRIX4X4, "modelMatrix"},
-        {VIEW_PROJ_MATRIX, MATRIX4X4, "viewProjectionMatrix"},
-};
-
-static void ovrProgram_Clear(ovrProgram *program) {
-    program->Program = 0;
-    program->VertexShader = 0;
-    program->FragmentShader = 0;
-    memset(program->UniformLocation, 0, sizeof(program->UniformLocation));
-    memset(program->UniformBinding, 0, sizeof(program->UniformBinding));
-    memset(program->Textures, 0, sizeof(program->Textures));
-}
-
-static bool
-ovrProgram_Create(ovrProgram *program, const char *vertexSource, const char *fragmentSource) {
-    GLint r;
-
-    GL(program->VertexShader = glCreateShader(GL_VERTEX_SHADER));
-
-    GL(glShaderSource(program->VertexShader, 1, &vertexSource, 0));
-    GL(glCompileShader(program->VertexShader));
-    GL(glGetShaderiv(program->VertexShader, GL_COMPILE_STATUS, &r));
-    if (r == GL_FALSE) {
-        GLchar msg[4096];
-        GL(glGetShaderInfoLog(program->VertexShader, sizeof(msg), 0, msg));
-        ALOGE("%s\n%s\n", vertexSource, msg);
-        return false;
-    }
-
-    GL(program->FragmentShader = glCreateShader(GL_FRAGMENT_SHADER));
-    GL(glShaderSource(program->FragmentShader, 1, &fragmentSource, 0));
-    GL(glCompileShader(program->FragmentShader));
-    GL(glGetShaderiv(program->FragmentShader, GL_COMPILE_STATUS, &r));
-    if (r == GL_FALSE) {
-        GLchar msg[4096];
-        GL(glGetShaderInfoLog(program->FragmentShader, sizeof(msg), 0, msg));
-        ALOGE("%s\n%s\n", fragmentSource, msg);
-        return false;
-    }
-
-    GL(program->Program = glCreateProgram());
-    GL(glAttachShader(program->Program, program->VertexShader));
-    GL(glAttachShader(program->Program, program->FragmentShader));
-
-    // Bind the vertex attribute locations.
-    for (size_t i = 0; i < sizeof(ProgramVertexAttributes) / sizeof(ProgramVertexAttributes[0]);
-         i++) {
-        GL(glBindAttribLocation(
-                program->Program,
-                ProgramVertexAttributes[i].location,
-                ProgramVertexAttributes[i].name));
-    }
-
-    GL(glLinkProgram(program->Program));
-    GL(glGetProgramiv(program->Program, GL_LINK_STATUS, &r));
-    if (r == GL_FALSE) {
-        GLchar msg[4096];
-        GL(glGetProgramInfoLog(program->Program, sizeof(msg), 0, msg));
-        ALOGE("Linking program failed: %s\n", msg);
-        return false;
-    }
-
-    int numBufferBindings = 0;
-
-    // Get the uniform locations.
-    memset(program->UniformLocation, -1, sizeof(program->UniformLocation));
-    for (size_t i = 0; i < sizeof(ProgramUniforms) / sizeof(ProgramUniforms[0]); i++) {
-        const int uniformIndex = ProgramUniforms[i].index;
-        if (ProgramUniforms[i].type == BUFFER) {
-            GL(program->UniformLocation[uniformIndex] =
-                       glGetUniformBlockIndex(program->Program, ProgramUniforms[i].name));
-            program->UniformBinding[uniformIndex] = numBufferBindings++;
-            GL(glUniformBlockBinding(
-                    program->Program,
-                    program->UniformLocation[uniformIndex],
-                    program->UniformBinding[uniformIndex]));
-        } else {
-            GL(program->UniformLocation[uniformIndex] =
-                       glGetUniformLocation(program->Program, ProgramUniforms[i].name));
-            program->UniformBinding[uniformIndex] = program->UniformLocation[uniformIndex];
-        }
-    }
-
-    GL(glUseProgram(program->Program));
-
-    // Get the texture locations.
-    for (int i = 0; i < MAX_PROGRAM_TEXTURES; i++) {
-        char name[32];
-        sprintf(name, "Texture%i", i);
-        program->Textures[i] = glGetUniformLocation(program->Program, name);
-        if (program->Textures[i] != -1) {
-            GL(glUniform1i(program->Textures[i], i));
-        }
-    }
-
-    GL(glUseProgram(0));
-
-    return true;
-}
-
-static void ovrProgram_Destroy(ovrProgram *program) {
-    if (program->Program != 0) {
-        GL(glDeleteProgram(program->Program));
-        program->Program = 0;
-    }
-    if (program->VertexShader != 0) {
-        GL(glDeleteShader(program->VertexShader));
-        program->VertexShader = 0;
-    }
-    if (program->FragmentShader != 0) {
-        GL(glDeleteShader(program->FragmentShader));
-        program->FragmentShader = 0;
-    }
-}
-
-static const char VERTEX_SHADER[] =
-        "#version 300 es\n"
-        "in vec3 vertexPosition;\n"
-        "in vec4 vertexColor;\n"
-        "uniform mat4 viewProjectionMatrix;\n"
-        "uniform mat4 modelMatrix;\n"
-        "out vec4 fragmentColor;\n"
-        "void main()\n"
-        "{\n"
-        " gl_Position = viewProjectionMatrix * ( modelMatrix * vec4( vertexPosition, 1.0 ) );\n"
-        " fragmentColor = vertexColor;\n"
-        "}\n";
-
-static const char FRAGMENT_SHADER[] =
-        "#version 300 es\n"
-        "in lowp vec4 fragmentColor;\n"
-        "out lowp vec4 outColor;\n"
-        "void main()\n"
-        "{\n"
-        " outColor = fragmentColor;\n"
-        "}\n";
-
-typedef struct {
-    XrSwapchain Handle;
-    uint32_t Width;
-    uint32_t Height;
-} ovrSwapChain;
 
 /*
 ================================================================================
@@ -1315,9 +835,6 @@ enum ovrBackgroundType {
 typedef struct {
     bool CreatedScene;
     bool CreatedVAOs;
-    ovrProgram Program;
-    ovrGeometry GroundPlane;
-    ovrGeometry Box;
     ovrTrackedController TrackedController[4]; // left aim, left grip, right aim, right grip
 
     ovrSwapChain CubeMapSwapChain;
@@ -1335,9 +852,6 @@ typedef struct {
 static void ovrScene_Clear(ovrScene *scene) {
     scene->CreatedScene = false;
     scene->CreatedVAOs = false;
-    ovrProgram_Clear(&scene->Program);
-    ovrGeometry_Clear(&scene->GroundPlane);
-    ovrGeometry_Clear(&scene->Box);
     for (int i = 0; i < 4; i++) {
         ovrTrackedController_Clear(&scene->TrackedController[i]);
     }
@@ -1366,38 +880,11 @@ static bool ovrScene_IsCreated(ovrScene *scene) {
     return scene->CreatedScene;
 }
 
-static void ovrScene_CreateVAOs(ovrScene *scene) {
-    if (!scene->CreatedVAOs) {
-        ovrGeometry_CreateVAO(&scene->GroundPlane);
-        ovrGeometry_CreateVAO(&scene->Box);
-        scene->CreatedVAOs = true;
-    }
-}
-
-static void ovrScene_DestroyVAOs(ovrScene *scene) {
-    if (scene->CreatedVAOs) {
-        ovrGeometry_DestroyVAO(&scene->GroundPlane);
-        ovrGeometry_DestroyVAO(&scene->Box);
-        scene->CreatedVAOs = false;
-    }
-}
-
 static void
 ovrScene_Create(AAssetManager *amgr, XrInstance instance, XrSession session, ovrScene *scene) {
-    // =========================================================================
-    // 1. СТАРЫЙ 3D-МИР (Пол и кубы)
-    // На следующем шаге удалим его целиком.
-    // =========================================================================
-    {
-        ovrProgram_Create(&scene->Program, VERTEX_SHADER, FRAGMENT_SHADER);
-        ovrGeometry_CreateGroundPlane(&scene->GroundPlane);
-        ovrGeometry_CreateBox(&scene->Box);
-
-        ovrScene_CreateVAOs(scene);
-    }
 
     // =========================================================================
-    // 2. НАШ МОДУЛЬ: ВИРТУАЛЬНЫЙ ЭКРАН (QUAD LAYER)
+    // 2.  ВИРТУАЛЬНЫЙ ЭКРАН (QUAD LAYER)
     // Загрузка PNG и создание ровно одного рабочего SwapChain.
     // =========================================================================
     {
@@ -1408,13 +895,14 @@ ovrScene_Create(AAssetManager *amgr, XrInstance instance, XrSession session, ovr
 
         if (asset) {
             off_t fileSize = AAsset_getLength(asset);
-            const void* fileBuffer = AAsset_getBuffer(asset);
+            const void *fileBuffer = AAsset_getBuffer(asset);
 
             // Переворачиваем картинку по вертикали под систему координат OpenGL ES (Y снизу вверх)
             stbi_set_flip_vertically_on_load(true);
 
-            texData = (uint32_t*)stbi_load_from_memory(
-                    (const stbi_uc*)fileBuffer, (int)fileSize, &imgWidth, &imgHeight, &channels, 4);
+            texData = (uint32_t *) stbi_load_from_memory(
+                    (const stbi_uc *) fileBuffer, (int) fileSize, &imgWidth, &imgHeight, &channels,
+                    4);
 
             AAsset_close(asset);
         }
@@ -1500,30 +988,6 @@ ovrScene_Create(AAssetManager *amgr, XrInstance instance, XrSession session, ovr
     scene->CreatedScene = true;
 }
 
-    static void ovrScene_Destroy(ovrScene *scene) {
-        ovrScene_DestroyVAOs(scene);
-
-        ovrProgram_Destroy(&scene->Program);
-        ovrGeometry_Destroy(&scene->GroundPlane);
-        ovrGeometry_Destroy(&scene->Box);
-
-        // Cubemap is optional
-        if (scene->CubeMapSwapChain.Handle != XR_NULL_HANDLE) {
-            OXR(xrDestroySwapchain(scene->CubeMapSwapChain.Handle));
-        }
-        if (scene->CubeMapSwapChainImage != NULL) {
-            free(scene->CubeMapSwapChainImage);
-        }
-        OXR(xrDestroySwapchain(scene->EquirectSwapChain.Handle));
-        free(scene->EquirectSwapChainImage);
-        OXR(xrDestroySwapchain(scene->CylinderSwapChain.Handle));
-        free(scene->CylinderSwapChainImage);
-        OXR(xrDestroySwapchain(scene->QuadSwapChain.Handle));
-        free(scene->QuadSwapChainImage);
-
-        scene->CreatedScene = false;
-    }
-
 /*
 ================================================================================
 
@@ -1532,173 +996,100 @@ ovrRenderer
 ================================================================================
 */
 
-    typedef struct {
-        ovrFramebuffer FrameBuffer[ovrMaxNumEyes];
-    } ovrRenderer;
+typedef struct {
+    ovrFramebuffer FrameBuffer[ovrMaxNumEyes];
+} ovrRenderer;
 
-    static void ovrRenderer_Clear(ovrRenderer *renderer) {
-        for (int eye = 0; eye < ovrMaxNumEyes; eye++) {
-            ovrFramebuffer_Clear(&renderer->FrameBuffer[eye]);
-        }
+static void ovrRenderer_Clear(ovrRenderer *renderer) {
+    for (int eye = 0; eye < ovrMaxNumEyes; eye++) {
+        ovrFramebuffer_Clear(&renderer->FrameBuffer[eye]);
     }
+}
 
-    static void ovrRenderer_Create(
-            XrSession session,
-            ovrRenderer *renderer,
-            int suggestedEyeTextureWidth,
-            int suggestedEyeTextureHeight) {
-        // Create the frame buffers.
-        for (int eye = 0; eye < ovrMaxNumEyes; eye++) {
-            ovrFramebuffer_Create(
-                    session,
-                    &renderer->FrameBuffer[eye],
-                    GL_SRGB8_ALPHA8,
-                    suggestedEyeTextureWidth,
-                    suggestedEyeTextureHeight,
-                    NUM_MULTI_SAMPLES);
-        }
+static void ovrRenderer_Create(
+        XrSession session,
+        ovrRenderer *renderer,
+        int suggestedEyeTextureWidth,
+        int suggestedEyeTextureHeight) {
+    // Create the frame buffers.
+    for (int eye = 0; eye < ovrMaxNumEyes; eye++) {
+        ovrFramebuffer_Create(
+                session,
+                &renderer->FrameBuffer[eye],
+                GL_SRGB8_ALPHA8,
+                suggestedEyeTextureWidth,
+                suggestedEyeTextureHeight,
+                NUM_MULTI_SAMPLES);
     }
+}
 
-    static void ovrRenderer_Destroy(ovrRenderer *renderer) {
-        for (int eye = 0; eye < ovrMaxNumEyes; eye++) {
-            ovrFramebuffer_Destroy(&renderer->FrameBuffer[eye]);
-        }
+static void ovrRenderer_Destroy(ovrRenderer *renderer) {
+    for (int eye = 0; eye < ovrMaxNumEyes; eye++) {
+        ovrFramebuffer_Destroy(&renderer->FrameBuffer[eye]);
     }
+}
 
-    typedef struct {
-        XrMatrix4x4f ViewMatrix[ovrMaxNumEyes];
-        XrMatrix4x4f ProjectionMatrix[ovrMaxNumEyes];
-    } ovrSceneMatrices;
+typedef struct {
+    XrMatrix4x4f ViewMatrix[ovrMaxNumEyes];
+    XrMatrix4x4f ProjectionMatrix[ovrMaxNumEyes];
+} ovrSceneMatrices;
 
-    static void ovrRenderer_RenderFrame(
-            ovrRenderer *renderer,
-            const ovrScene *scene,
-            const ovrSceneMatrices *sceneMatrices) {
-        // Let the background layer show through if one is present.
-        float clearAlpha = 1.0f;
-        if (scene->BackGroundType != BACKGROUND_NONE) {
-            clearAlpha = 0.0f;
-        }
+static void ovrRenderer_RenderFrame(
+        ovrRenderer *renderer,
+        const ovrScene *scene,
+        const ovrSceneMatrices *sceneMatrices) {
+    // 3D-мир отключен: рендеринг геометрии не требуется, вывод идёт через Quad
+}
 
-        for (int eye = 0; eye < ovrMaxNumEyes; eye++) {
-            ovrFramebuffer *frameBuffer = &renderer->FrameBuffer[eye];
+static void ovrRenderer_SetFoveation(
+        XrInstance *instance,
+        XrSession *session,
+        ovrRenderer *renderer,
+        XrFoveationLevelFB level,
+        float verticalOffset,
+        XrFoveationDynamicFB dynamic) {
+    PFN_xrCreateFoveationProfileFB pfnCreateFoveationProfileFB;
+    OXR(xrGetInstanceProcAddr(
+            *instance,
+            "xrCreateFoveationProfileFB",
+            (PFN_xrVoidFunction *) (&pfnCreateFoveationProfileFB)));
 
-            ovrFramebuffer_Acquire(frameBuffer);
+    PFN_xrDestroyFoveationProfileFB pfnDestroyFoveationProfileFB;
+    OXR(xrGetInstanceProcAddr(
+            *instance,
+            "xrDestroyFoveationProfileFB",
+            (PFN_xrVoidFunction *) (&pfnDestroyFoveationProfileFB)));
 
-            // Set the current framebuffer.
-            ovrFramebuffer_SetCurrent(frameBuffer);
+    PFN_xrUpdateSwapchainFB pfnUpdateSwapchainFB;
+    OXR(xrGetInstanceProcAddr(
+            *instance, "xrUpdateSwapchainFB", (PFN_xrVoidFunction *) (&pfnUpdateSwapchainFB)));
 
-            GL(glUseProgram(scene->Program.Program));
+    for (int eye = 0; eye < ovrMaxNumEyes; eye++) {
+        XrFoveationLevelProfileCreateInfoFB levelProfileCreateInfo = {
+                XR_TYPE_FOVEATION_LEVEL_PROFILE_CREATE_INFO_FB};
+        levelProfileCreateInfo.level = level;
+        levelProfileCreateInfo.verticalOffset = verticalOffset;
+        levelProfileCreateInfo.dynamic = dynamic;
 
-            XrMatrix4x4f modelMatrix;
-            XrMatrix4x4f_CreateIdentity(&modelMatrix);
-            glUniformMatrix4fv(
-                    scene->Program.UniformLocation[MODEL_MATRIX], 1, GL_FALSE, &modelMatrix.m[0]);
-            XrMatrix4x4f viewProjMatrix;
-            XrMatrix4x4f_Multiply(
-                    &viewProjMatrix,
-                    &sceneMatrices->ProjectionMatrix[eye],
-                    &sceneMatrices->ViewMatrix[eye]);
-            glUniformMatrix4fv(
-                    scene->Program.UniformLocation[VIEW_PROJ_MATRIX], 1, GL_FALSE,
-                    &viewProjMatrix.m[0]);
+        XrFoveationProfileCreateInfoFB profileCreateInfo = {
+                XR_TYPE_FOVEATION_PROFILE_CREATE_INFO_FB};
+        profileCreateInfo.next = &levelProfileCreateInfo;
 
-            GL(glEnable(GL_SCISSOR_TEST));
-            GL(glDepthMask(GL_TRUE));
-            GL(glEnable(GL_DEPTH_TEST));
-            GL(glDepthFunc(GL_LEQUAL));
-            GL(glDisable(GL_CULL_FACE));
-            // GL( glCullFace( GL_BACK ) );
-            GL(glViewport(0, 0, frameBuffer->Width, frameBuffer->Height));
-            GL(glScissor(0, 0, frameBuffer->Width, frameBuffer->Height));
-            GL(glClearColor(0.0f, 0.0f, 0.0f, clearAlpha));
-            GL(glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
-            GL(glBindVertexArray(scene->GroundPlane.VertexArrayObject));
-            GL(glDrawElements(GL_TRIANGLES, scene->GroundPlane.IndexCount, GL_UNSIGNED_SHORT,
-                              NULL));
+        XrFoveationProfileFB foveationProfile;
 
-            for (int i = 0; i < 4; i++) {
-                if (scene->TrackedController[i].Active == false) {
-                    continue;
-                }
-                XrMatrix4x4f pose;
-                XrMatrix4x4f_CreateFromRigidTransform(&pose, &scene->TrackedController[i].Pose);
-                XrMatrix4x4f scale;
-                if (i & 1) {
-                    XrMatrix4x4f_CreateScale(&scale, 0.03f, 0.03f, 0.03f);
-                } else {
-                    XrMatrix4x4f_CreateScale(&scale, 0.02f, 0.02f, 0.06f);
-                }
-                XrMatrix4x4f model;
-                XrMatrix4x4f_Multiply(&model, &pose, &scale);
-                glUniformMatrix4fv(
-                        scene->Program.UniformLocation[MODEL_MATRIX], 1, GL_FALSE, &model.m[0]);
-                GL(glBindVertexArray(scene->Box.VertexArrayObject));
-                GL(glDrawElements(GL_TRIANGLES, scene->Box.IndexCount, GL_UNSIGNED_SHORT, NULL));
-            }
-            glUniformMatrix4fv(
-                    scene->Program.UniformLocation[MODEL_MATRIX], 1, GL_FALSE, &modelMatrix.m[0]);
+        pfnCreateFoveationProfileFB(*session, &profileCreateInfo, &foveationProfile);
 
-            GL(glBindVertexArray(0));
-            GL(glUseProgram(0));
+        XrSwapchainStateFoveationFB foveationUpdateState = {
+                XR_TYPE_SWAPCHAIN_STATE_FOVEATION_FB};
+        foveationUpdateState.profile = foveationProfile;
 
-            ovrFramebuffer_Resolve(frameBuffer);
+        pfnUpdateSwapchainFB(
+                renderer->FrameBuffer[eye].ColorSwapChain.Handle,
+                (XrSwapchainStateBaseHeaderFB *) (&foveationUpdateState));
 
-            ovrFramebuffer_Release(frameBuffer);
-        }
-
-        ovrFramebuffer_SetNone();
+        pfnDestroyFoveationProfileFB(foveationProfile);
     }
-
-    static void ovrRenderer_SetFoveation(
-            XrInstance *instance,
-            XrSession *session,
-            ovrRenderer *renderer,
-            XrFoveationLevelFB level,
-            float verticalOffset,
-            XrFoveationDynamicFB dynamic) {
-        PFN_xrCreateFoveationProfileFB pfnCreateFoveationProfileFB;
-        OXR(xrGetInstanceProcAddr(
-                *instance,
-                "xrCreateFoveationProfileFB",
-                (PFN_xrVoidFunction *) (&pfnCreateFoveationProfileFB)));
-
-        PFN_xrDestroyFoveationProfileFB pfnDestroyFoveationProfileFB;
-        OXR(xrGetInstanceProcAddr(
-                *instance,
-                "xrDestroyFoveationProfileFB",
-                (PFN_xrVoidFunction *) (&pfnDestroyFoveationProfileFB)));
-
-        PFN_xrUpdateSwapchainFB pfnUpdateSwapchainFB;
-        OXR(xrGetInstanceProcAddr(
-                *instance, "xrUpdateSwapchainFB", (PFN_xrVoidFunction *) (&pfnUpdateSwapchainFB)));
-
-        for (int eye = 0; eye < ovrMaxNumEyes; eye++) {
-            XrFoveationLevelProfileCreateInfoFB levelProfileCreateInfo = {
-                    XR_TYPE_FOVEATION_LEVEL_PROFILE_CREATE_INFO_FB};
-            levelProfileCreateInfo.level = level;
-            levelProfileCreateInfo.verticalOffset = verticalOffset;
-            levelProfileCreateInfo.dynamic = dynamic;
-
-            XrFoveationProfileCreateInfoFB profileCreateInfo = {
-                    XR_TYPE_FOVEATION_PROFILE_CREATE_INFO_FB};
-            profileCreateInfo.next = &levelProfileCreateInfo;
-
-            XrFoveationProfileFB foveationProfile;
-
-            pfnCreateFoveationProfileFB(*session, &profileCreateInfo, &foveationProfile);
-
-            XrSwapchainStateFoveationFB foveationUpdateState = {
-                    XR_TYPE_SWAPCHAIN_STATE_FOVEATION_FB};
-            foveationUpdateState.profile = foveationProfile;
-
-            pfnUpdateSwapchainFB(
-                    renderer->FrameBuffer[eye].ColorSwapChain.Handle,
-                    (XrSwapchainStateBaseHeaderFB *) (&foveationUpdateState));
-
-            pfnDestroyFoveationProfileFB(foveationProfile);
-        }
-    }
+}
 
 /*
 ================================================================================
@@ -1708,262 +1099,262 @@ ovrApp
 ================================================================================
 */
 
-    typedef struct {
-        ovrEgl Egl;
-        bool Resumed;
-        bool Focused;
+typedef struct {
+    ovrEgl Egl;
+    bool Resumed;
+    bool Focused;
 
-        XrInstance Instance;
-        XrSession Session;
-        XrViewConfigurationProperties ViewportConfig;
-        XrViewConfigurationView ViewConfigurationView[ovrMaxNumEyes];
-        XrSystemId SystemId;
-        XrSpace HeadSpace;
-        XrSpace LocalSpace;
-        XrSpace StageSpace;
-        XrSpace FakeStageSpace;
-        XrSpace CurrentSpace;
-        bool SessionActive;
+    XrInstance Instance;
+    XrSession Session;
+    XrViewConfigurationProperties ViewportConfig;
+    XrViewConfigurationView ViewConfigurationView[ovrMaxNumEyes];
+    XrSystemId SystemId;
+    XrSpace HeadSpace;
+    XrSpace LocalSpace;
+    XrSpace StageSpace;
+    XrSpace FakeStageSpace;
+    XrSpace CurrentSpace;
+    bool SessionActive;
 
-        ovrScene Scene;
+    ovrScene Scene;
 
-        float *SupportedDisplayRefreshRates;
-        uint32_t RequestedDisplayRefreshRateIndex;
-        uint32_t NumSupportedDisplayRefreshRates;
-        PFN_xrGetDisplayRefreshRateFB pfnGetDisplayRefreshRate;
-        PFN_xrRequestDisplayRefreshRateFB pfnRequestDisplayRefreshRate;
+    float *SupportedDisplayRefreshRates;
+    uint32_t RequestedDisplayRefreshRateIndex;
+    uint32_t NumSupportedDisplayRefreshRates;
+    PFN_xrGetDisplayRefreshRateFB pfnGetDisplayRefreshRate;
+    PFN_xrRequestDisplayRefreshRateFB pfnRequestDisplayRefreshRate;
 
-        int SwapInterval;
-        int CpuLevel;
-        int GpuLevel;
-        // These threads will be marked as performance threads.
-        int MainThreadTid;
-        int RenderThreadTid;
-        ovrCompositorLayer_Union Layers[ovrMaxLayerCount];
-        int LayerCount;
+    int SwapInterval;
+    int CpuLevel;
+    int GpuLevel;
+    // These threads will be marked as performance threads.
+    int MainThreadTid;
+    int RenderThreadTid;
+    ovrCompositorLayer_Union Layers[ovrMaxLayerCount];
+    int LayerCount;
 
-        bool TouchPadDownLastFrame;
-        ovrRenderer Renderer;
-    } ovrApp;
+    bool TouchPadDownLastFrame;
+    ovrRenderer Renderer;
+} ovrApp;
 
-    static void ovrApp_Clear(ovrApp *app) {
-        app->Resumed = false;
-        app->Focused = false;
-        app->Instance = XR_NULL_HANDLE;
-        app->Session = XR_NULL_HANDLE;
-        memset(&app->ViewportConfig, 0, sizeof(XrViewConfigurationProperties));
-        memset(&app->ViewConfigurationView, 0, ovrMaxNumEyes * sizeof(XrViewConfigurationView));
-        app->SystemId = XR_NULL_SYSTEM_ID;
-        app->HeadSpace = XR_NULL_HANDLE;
-        app->LocalSpace = XR_NULL_HANDLE;
-        app->StageSpace = XR_NULL_HANDLE;
-        app->FakeStageSpace = XR_NULL_HANDLE;
-        app->CurrentSpace = XR_NULL_HANDLE;
-        app->SessionActive = false;
-        app->SupportedDisplayRefreshRates = NULL;
-        app->RequestedDisplayRefreshRateIndex = 0;
-        app->NumSupportedDisplayRefreshRates = 0;
-        app->pfnGetDisplayRefreshRate = NULL;
-        app->pfnRequestDisplayRefreshRate = NULL;
-        app->SwapInterval = 1;
-        memset(app->Layers, 0, sizeof(ovrCompositorLayer_Union) * ovrMaxLayerCount);
-        app->LayerCount = 0;
-        app->CpuLevel = 2;
-        app->GpuLevel = 2;
-        app->MainThreadTid = 0;
-        app->RenderThreadTid = 0;
-        app->TouchPadDownLastFrame = false;
+static void ovrApp_Clear(ovrApp *app) {
+    app->Resumed = false;
+    app->Focused = false;
+    app->Instance = XR_NULL_HANDLE;
+    app->Session = XR_NULL_HANDLE;
+    memset(&app->ViewportConfig, 0, sizeof(XrViewConfigurationProperties));
+    memset(&app->ViewConfigurationView, 0, ovrMaxNumEyes * sizeof(XrViewConfigurationView));
+    app->SystemId = XR_NULL_SYSTEM_ID;
+    app->HeadSpace = XR_NULL_HANDLE;
+    app->LocalSpace = XR_NULL_HANDLE;
+    app->StageSpace = XR_NULL_HANDLE;
+    app->FakeStageSpace = XR_NULL_HANDLE;
+    app->CurrentSpace = XR_NULL_HANDLE;
+    app->SessionActive = false;
+    app->SupportedDisplayRefreshRates = NULL;
+    app->RequestedDisplayRefreshRateIndex = 0;
+    app->NumSupportedDisplayRefreshRates = 0;
+    app->pfnGetDisplayRefreshRate = NULL;
+    app->pfnRequestDisplayRefreshRate = NULL;
+    app->SwapInterval = 1;
+    memset(app->Layers, 0, sizeof(ovrCompositorLayer_Union) * ovrMaxLayerCount);
+    app->LayerCount = 0;
+    app->CpuLevel = 2;
+    app->GpuLevel = 2;
+    app->MainThreadTid = 0;
+    app->RenderThreadTid = 0;
+    app->TouchPadDownLastFrame = false;
 
-        ovrEgl_Clear(&app->Egl);
-        ovrScene_Clear(&app->Scene);
-        ovrRenderer_Clear(&app->Renderer);
+    ovrEgl_Clear(&app->Egl);
+    ovrScene_Clear(&app->Scene);
+    ovrRenderer_Clear(&app->Renderer);
+}
+
+static void ovrApp_Destroy(ovrApp *app) {
+    if (app->SupportedDisplayRefreshRates != NULL) {
+        free(app->SupportedDisplayRefreshRates);
     }
 
-    static void ovrApp_Destroy(ovrApp *app) {
-        if (app->SupportedDisplayRefreshRates != NULL) {
-            free(app->SupportedDisplayRefreshRates);
-        }
+    ovrApp_Clear(app);
+}
 
-        ovrApp_Clear(app);
-    }
+static void ovrApp_HandleSessionStateChanges(ovrApp *app, XrSessionState state) {
+    if (state == XR_SESSION_STATE_READY) {
+        assert(app->Resumed);
+        assert(app->SessionActive == false);
 
-    static void ovrApp_HandleSessionStateChanges(ovrApp *app, XrSessionState state) {
-        if (state == XR_SESSION_STATE_READY) {
-            assert(app->Resumed);
-            assert(app->SessionActive == false);
+        XrSessionBeginInfo sessionBeginInfo = {XR_TYPE_SESSION_BEGIN_INFO};
+        sessionBeginInfo.primaryViewConfigurationType = app->ViewportConfig.viewConfigurationType;
 
-            XrSessionBeginInfo sessionBeginInfo = {XR_TYPE_SESSION_BEGIN_INFO};
-            sessionBeginInfo.primaryViewConfigurationType = app->ViewportConfig.viewConfigurationType;
+        XrResult result;
+        OXR(result = xrBeginSession(app->Session, &sessionBeginInfo));
 
-            XrResult result;
-            OXR(result = xrBeginSession(app->Session, &sessionBeginInfo));
+        app->SessionActive = (result == XR_SUCCESS);
 
-            app->SessionActive = (result == XR_SUCCESS);
-
-            // Set session state once we have entered VR mode and have a valid session object.
-            if (app->SessionActive) {
-                XrPerfSettingsLevelEXT cpuPerfLevel = XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT;
-                switch (app->CpuLevel) {
-                    case 0:
-                        cpuPerfLevel = XR_PERF_SETTINGS_LEVEL_POWER_SAVINGS_EXT;
-                        break;
-                    case 1:
-                        cpuPerfLevel = XR_PERF_SETTINGS_LEVEL_SUSTAINED_LOW_EXT;
-                        break;
-                    case 2:
-                        cpuPerfLevel = XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT;
-                        break;
-                    case 3:
-                        cpuPerfLevel = XR_PERF_SETTINGS_LEVEL_BOOST_EXT;
-                        break;
-                    default:
-                        ALOGE("Invalid CPU level %d", app->CpuLevel);
-                        break;
-                }
-
-                XrPerfSettingsLevelEXT gpuPerfLevel = XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT;
-                switch (app->GpuLevel) {
-                    case 0:
-                        gpuPerfLevel = XR_PERF_SETTINGS_LEVEL_POWER_SAVINGS_EXT;
-                        break;
-                    case 1:
-                        gpuPerfLevel = XR_PERF_SETTINGS_LEVEL_SUSTAINED_LOW_EXT;
-                        break;
-                    case 2:
-                        gpuPerfLevel = XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT;
-                        break;
-                    case 3:
-                        gpuPerfLevel = XR_PERF_SETTINGS_LEVEL_BOOST_EXT;
-                        break;
-                    default:
-                        ALOGE("Invalid GPU level %d", app->GpuLevel);
-                        break;
-                }
-
-                PFN_xrPerfSettingsSetPerformanceLevelEXT pfnPerfSettingsSetPerformanceLevelEXT = NULL;
-                OXR(xrGetInstanceProcAddr(
-                        app->Instance,
-                        "xrPerfSettingsSetPerformanceLevelEXT",
-                        (PFN_xrVoidFunction *) (&pfnPerfSettingsSetPerformanceLevelEXT)));
-
-                OXR(pfnPerfSettingsSetPerformanceLevelEXT(
-                        app->Session, XR_PERF_SETTINGS_DOMAIN_CPU_EXT, cpuPerfLevel));
-                OXR(pfnPerfSettingsSetPerformanceLevelEXT(
-                        app->Session, XR_PERF_SETTINGS_DOMAIN_GPU_EXT, gpuPerfLevel));
-
-                PFN_xrSetAndroidApplicationThreadKHR pfnSetAndroidApplicationThreadKHR = NULL;
-                OXR(xrGetInstanceProcAddr(
-                        app->Instance,
-                        "xrSetAndroidApplicationThreadKHR",
-                        (PFN_xrVoidFunction *) (&pfnSetAndroidApplicationThreadKHR)));
-
-                OXR(pfnSetAndroidApplicationThreadKHR(
-                        app->Session, XR_ANDROID_THREAD_TYPE_APPLICATION_MAIN_KHR,
-                        app->MainThreadTid));
-                OXR(pfnSetAndroidApplicationThreadKHR(
-                        app->Session, XR_ANDROID_THREAD_TYPE_RENDERER_MAIN_KHR,
-                        app->RenderThreadTid));
-            }
-        } else if (state == XR_SESSION_STATE_STOPPING) {
-            assert(app->Resumed == false);
-            assert(app->SessionActive);
-
-            OXR(xrEndSession(app->Session));
-            app->SessionActive = false;
-        }
-    }
-
-    static void ovrApp_HandleXrEvents(ovrApp *app) {
-        XrEventDataBuffer eventDataBuffer = {XR_TYPE_EVENT_DATA_BUFFER};
-
-        // Poll for events
-        for (;;) {
-            XrEventDataBaseHeader *baseEventHeader = (XrEventDataBaseHeader *) (&eventDataBuffer);
-            baseEventHeader->type = XR_TYPE_EVENT_DATA_BUFFER;
-            baseEventHeader->next = NULL;
-            XrResult r;
-            OXR(r = xrPollEvent(app->Instance, &eventDataBuffer));
-            if (r != XR_SUCCESS) {
-                break;
-            }
-
-            switch (baseEventHeader->type) {
-                case XR_TYPE_EVENT_DATA_EVENTS_LOST:
-                    ALOGV("xrPollEvent: received XR_TYPE_EVENT_DATA_EVENTS_LOST event");
+        // Set session state once we have entered VR mode and have a valid session object.
+        if (app->SessionActive) {
+            XrPerfSettingsLevelEXT cpuPerfLevel = XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT;
+            switch (app->CpuLevel) {
+                case 0:
+                    cpuPerfLevel = XR_PERF_SETTINGS_LEVEL_POWER_SAVINGS_EXT;
                     break;
-                case XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING: {
-                    const XrEventDataInstanceLossPending *instance_loss_pending_event =
-                            (XrEventDataInstanceLossPending *) (baseEventHeader);
-                    ALOGV(
-                            "xrPollEvent: received XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING event: time %f",
-                            FromXrTime(instance_loss_pending_event->lossTime));
-                }
+                case 1:
+                    cpuPerfLevel = XR_PERF_SETTINGS_LEVEL_SUSTAINED_LOW_EXT;
                     break;
-                case XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED:
-                    ALOGV("xrPollEvent: received XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED event");
+                case 2:
+                    cpuPerfLevel = XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT;
                     break;
-                case XR_TYPE_EVENT_DATA_PERF_SETTINGS_EXT: {
-                    const XrEventDataPerfSettingsEXT *perf_settings_event =
-                            (XrEventDataPerfSettingsEXT *) (baseEventHeader);
-                    ALOGV(
-                            "xrPollEvent: received XR_TYPE_EVENT_DATA_PERF_SETTINGS_EXT event: type %d subdomain %d : level %d -> level %d",
-                            perf_settings_event->type,
-                            perf_settings_event->subDomain,
-                            perf_settings_event->fromLevel,
-                            perf_settings_event->toLevel);
-                }
-                    break;
-                case XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB: {
-                    const XrEventDataDisplayRefreshRateChangedFB *refresh_rate_changed_event =
-                            (XrEventDataDisplayRefreshRateChangedFB *) (baseEventHeader);
-                    ALOGV(
-                            "xrPollEvent: received XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB event: fromRate %f -> toRate %f",
-                            refresh_rate_changed_event->fromDisplayRefreshRate,
-                            refresh_rate_changed_event->toDisplayRefreshRate);
-                }
-                    break;
-                case XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING: {
-                    XrEventDataReferenceSpaceChangePending *ref_space_change_event =
-                            (XrEventDataReferenceSpaceChangePending *) (baseEventHeader);
-                    ALOGV(
-                            "xrPollEvent: received XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING event: changed space: %d for session %p at time %f",
-                            ref_space_change_event->referenceSpaceType,
-                            (void *) ref_space_change_event->session,
-                            FromXrTime(ref_space_change_event->changeTime));
-                }
-                    break;
-                case XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED: {
-                    const XrEventDataSessionStateChanged *session_state_changed_event =
-                            (XrEventDataSessionStateChanged *) (baseEventHeader);
-                    ALOGV(
-                            "xrPollEvent: received XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED: %d for session %p at time %f",
-                            session_state_changed_event->state,
-                            (void *) session_state_changed_event->session,
-                            FromXrTime(session_state_changed_event->time));
-
-                    switch (session_state_changed_event->state) {
-                        case XR_SESSION_STATE_FOCUSED:
-                            app->Focused = true;
-                            break;
-                        case XR_SESSION_STATE_VISIBLE:
-                            app->Focused = false;
-                            break;
-                        case XR_SESSION_STATE_READY:
-                        case XR_SESSION_STATE_STOPPING:
-                            ovrApp_HandleSessionStateChanges(app,
-                                                             session_state_changed_event->state);
-                            break;
-                        default:
-                            break;
-                    }
-                }
+                case 3:
+                    cpuPerfLevel = XR_PERF_SETTINGS_LEVEL_BOOST_EXT;
                     break;
                 default:
-                    ALOGV("xrPollEvent: Unknown event");
+                    ALOGE("Invalid CPU level %d", app->CpuLevel);
                     break;
             }
+
+            XrPerfSettingsLevelEXT gpuPerfLevel = XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT;
+            switch (app->GpuLevel) {
+                case 0:
+                    gpuPerfLevel = XR_PERF_SETTINGS_LEVEL_POWER_SAVINGS_EXT;
+                    break;
+                case 1:
+                    gpuPerfLevel = XR_PERF_SETTINGS_LEVEL_SUSTAINED_LOW_EXT;
+                    break;
+                case 2:
+                    gpuPerfLevel = XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT;
+                    break;
+                case 3:
+                    gpuPerfLevel = XR_PERF_SETTINGS_LEVEL_BOOST_EXT;
+                    break;
+                default:
+                    ALOGE("Invalid GPU level %d", app->GpuLevel);
+                    break;
+            }
+
+            PFN_xrPerfSettingsSetPerformanceLevelEXT pfnPerfSettingsSetPerformanceLevelEXT = NULL;
+            OXR(xrGetInstanceProcAddr(
+                    app->Instance,
+                    "xrPerfSettingsSetPerformanceLevelEXT",
+                    (PFN_xrVoidFunction *) (&pfnPerfSettingsSetPerformanceLevelEXT)));
+
+            OXR(pfnPerfSettingsSetPerformanceLevelEXT(
+                    app->Session, XR_PERF_SETTINGS_DOMAIN_CPU_EXT, cpuPerfLevel));
+            OXR(pfnPerfSettingsSetPerformanceLevelEXT(
+                    app->Session, XR_PERF_SETTINGS_DOMAIN_GPU_EXT, gpuPerfLevel));
+
+            PFN_xrSetAndroidApplicationThreadKHR pfnSetAndroidApplicationThreadKHR = NULL;
+            OXR(xrGetInstanceProcAddr(
+                    app->Instance,
+                    "xrSetAndroidApplicationThreadKHR",
+                    (PFN_xrVoidFunction *) (&pfnSetAndroidApplicationThreadKHR)));
+
+            OXR(pfnSetAndroidApplicationThreadKHR(
+                    app->Session, XR_ANDROID_THREAD_TYPE_APPLICATION_MAIN_KHR,
+                    app->MainThreadTid));
+            OXR(pfnSetAndroidApplicationThreadKHR(
+                    app->Session, XR_ANDROID_THREAD_TYPE_RENDERER_MAIN_KHR,
+                    app->RenderThreadTid));
+        }
+    } else if (state == XR_SESSION_STATE_STOPPING) {
+        assert(app->Resumed == false);
+        assert(app->SessionActive);
+
+        OXR(xrEndSession(app->Session));
+        app->SessionActive = false;
+    }
+}
+
+static void ovrApp_HandleXrEvents(ovrApp *app) {
+    XrEventDataBuffer eventDataBuffer = {XR_TYPE_EVENT_DATA_BUFFER};
+
+    // Poll for events
+    for (;;) {
+        XrEventDataBaseHeader *baseEventHeader = (XrEventDataBaseHeader *) (&eventDataBuffer);
+        baseEventHeader->type = XR_TYPE_EVENT_DATA_BUFFER;
+        baseEventHeader->next = NULL;
+        XrResult r;
+        OXR(r = xrPollEvent(app->Instance, &eventDataBuffer));
+        if (r != XR_SUCCESS) {
+            break;
+        }
+
+        switch (baseEventHeader->type) {
+            case XR_TYPE_EVENT_DATA_EVENTS_LOST:
+                ALOGV("xrPollEvent: received XR_TYPE_EVENT_DATA_EVENTS_LOST event");
+                break;
+            case XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING: {
+                const XrEventDataInstanceLossPending *instance_loss_pending_event =
+                        (XrEventDataInstanceLossPending *) (baseEventHeader);
+                ALOGV(
+                        "xrPollEvent: received XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING event: time %f",
+                        FromXrTime(instance_loss_pending_event->lossTime));
+            }
+                break;
+            case XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED:
+                ALOGV("xrPollEvent: received XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED event");
+                break;
+            case XR_TYPE_EVENT_DATA_PERF_SETTINGS_EXT: {
+                const XrEventDataPerfSettingsEXT *perf_settings_event =
+                        (XrEventDataPerfSettingsEXT *) (baseEventHeader);
+                ALOGV(
+                        "xrPollEvent: received XR_TYPE_EVENT_DATA_PERF_SETTINGS_EXT event: type %d subdomain %d : level %d -> level %d",
+                        perf_settings_event->type,
+                        perf_settings_event->subDomain,
+                        perf_settings_event->fromLevel,
+                        perf_settings_event->toLevel);
+            }
+                break;
+            case XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB: {
+                const XrEventDataDisplayRefreshRateChangedFB *refresh_rate_changed_event =
+                        (XrEventDataDisplayRefreshRateChangedFB *) (baseEventHeader);
+                ALOGV(
+                        "xrPollEvent: received XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB event: fromRate %f -> toRate %f",
+                        refresh_rate_changed_event->fromDisplayRefreshRate,
+                        refresh_rate_changed_event->toDisplayRefreshRate);
+            }
+                break;
+            case XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING: {
+                XrEventDataReferenceSpaceChangePending *ref_space_change_event =
+                        (XrEventDataReferenceSpaceChangePending *) (baseEventHeader);
+                ALOGV(
+                        "xrPollEvent: received XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING event: changed space: %d for session %p at time %f",
+                        ref_space_change_event->referenceSpaceType,
+                        (void *) ref_space_change_event->session,
+                        FromXrTime(ref_space_change_event->changeTime));
+            }
+                break;
+            case XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED: {
+                const XrEventDataSessionStateChanged *session_state_changed_event =
+                        (XrEventDataSessionStateChanged *) (baseEventHeader);
+                ALOGV(
+                        "xrPollEvent: received XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED: %d for session %p at time %f",
+                        session_state_changed_event->state,
+                        (void *) session_state_changed_event->session,
+                        FromXrTime(session_state_changed_event->time));
+
+                switch (session_state_changed_event->state) {
+                    case XR_SESSION_STATE_FOCUSED:
+                        app->Focused = true;
+                        break;
+                    case XR_SESSION_STATE_VISIBLE:
+                        app->Focused = false;
+                        break;
+                    case XR_SESSION_STATE_READY:
+                    case XR_SESSION_STATE_STOPPING:
+                        ovrApp_HandleSessionStateChanges(app,
+                                                         session_state_changed_event->state);
+                        break;
+                    default:
+                        break;
+                }
+            }
+                break;
+            default:
+                ALOGV("xrPollEvent: Unknown event");
+                break;
         }
     }
+}
 
 /*
 ================================================================================
@@ -1976,1438 +1367,1353 @@ Native Activity
 /**
  * Process the next main command.
  */
-    static void app_handle_cmd(struct android_app *app, int32_t cmd) {
-        ovrApp *appState = (ovrApp *) app->userData;
+static void app_handle_cmd(struct android_app *app, int32_t cmd) {
+    ovrApp *appState = (ovrApp *) app->userData;
 
-        switch (cmd) {
-            // There is no APP_CMD_CREATE. The ANativeActivity creates the
-            // application thread from onCreate(). The application thread
-            // then calls android_main().
-            case APP_CMD_START: {
-                ALOGV("onStart()");
-                ALOGV("    APP_CMD_START");
-                break;
-            }
-            case APP_CMD_RESUME: {
-                ALOGV("onResume()");
-                ALOGV("    APP_CMD_RESUME");
-                appState->Resumed = true;
-                break;
-            }
-            case APP_CMD_PAUSE: {
-                ALOGV("onPause()");
-                ALOGV("    APP_CMD_PAUSE");
-                appState->Resumed = false;
-                break;
-            }
-            case APP_CMD_STOP: {
-                ALOGV("onStop()");
-                ALOGV("    APP_CMD_STOP");
-                break;
-            }
-            case APP_CMD_DESTROY: {
-                ALOGV("onDestroy()");
-                ALOGV("    APP_CMD_DESTROY");
-                ovrApp_Clear(appState);
-                break;
-            }
-            case APP_CMD_INIT_WINDOW: {
-                ALOGV("surfaceCreated()");
-                ALOGV("    APP_CMD_INIT_WINDOW");
-                break;
-            }
-            case APP_CMD_TERM_WINDOW: {
-                ALOGV("surfaceDestroyed()");
-                ALOGV("    APP_CMD_TERM_WINDOW");
-                break;
-            }
+    switch (cmd) {
+        // There is no APP_CMD_CREATE. The ANativeActivity creates the
+        // application thread from onCreate(). The application thread
+        // then calls android_main().
+        case APP_CMD_START: {
+            ALOGV("onStart()");
+            ALOGV("    APP_CMD_START");
+            break;
+        }
+        case APP_CMD_RESUME: {
+            ALOGV("onResume()");
+            ALOGV("    APP_CMD_RESUME");
+            appState->Resumed = true;
+            break;
+        }
+        case APP_CMD_PAUSE: {
+            ALOGV("onPause()");
+            ALOGV("    APP_CMD_PAUSE");
+            appState->Resumed = false;
+            break;
+        }
+        case APP_CMD_STOP: {
+            ALOGV("onStop()");
+            ALOGV("    APP_CMD_STOP");
+            break;
+        }
+        case APP_CMD_DESTROY: {
+            ALOGV("onDestroy()");
+            ALOGV("    APP_CMD_DESTROY");
+            ovrApp_Clear(appState);
+            break;
+        }
+        case APP_CMD_INIT_WINDOW: {
+            ALOGV("surfaceCreated()");
+            ALOGV("    APP_CMD_INIT_WINDOW");
+            break;
+        }
+        case APP_CMD_TERM_WINDOW: {
+            ALOGV("surfaceDestroyed()");
+            ALOGV("    APP_CMD_TERM_WINDOW");
+            break;
         }
     }
+}
 
-    void UpdateStageBounds(ovrApp *pappState) {
-        XrExtent2Df stageBounds = {0};
-
-        XrResult result;
-        OXR(result = xrGetReferenceSpaceBoundsRect(
-                pappState->Session, XR_REFERENCE_SPACE_TYPE_STAGE, &stageBounds));
-        if (result != XR_SUCCESS) {
-            ALOGV("Stage bounds query failed: using small defaults");
-            stageBounds.width = 1.0f;
-            stageBounds.height = 1.0f;
-
-            pappState->CurrentSpace = pappState->FakeStageSpace;
-        }
-
-        ALOGV("Stage bounds: width = %f, depth %f", stageBounds.width, stageBounds.height);
-
-        const float halfWidth = stageBounds.width * 0.5f;
-        const float halfDepth = stageBounds.height * 0.5f;
-
-        ovrGeometry_Destroy(&pappState->Scene.GroundPlane);
-        ovrGeometry_DestroyVAO(&pappState->Scene.GroundPlane);
-        ovrGeometry_CreateStagePlane(
-                &pappState->Scene.GroundPlane, -halfWidth, -halfDepth, halfWidth, halfDepth);
-        ovrGeometry_CreateVAO(&pappState->Scene.GroundPlane);
+void UpdateStageBounds(ovrApp *pappState) {
+    XrExtent2Df stageBounds = {0};
+    XrResult result = xrGetReferenceSpaceBoundsRect(
+            pappState->Session, XR_REFERENCE_SPACE_TYPE_STAGE, &stageBounds);
+    if (result != XR_SUCCESS) {
+        stageBounds.width = 1.0f;
+        stageBounds.height = 1.0f;
+        pappState->CurrentSpace = pappState->FakeStageSpace;
     }
+    ALOGV("Stage bounds: width = %f, depth %f", stageBounds.width, stageBounds.height);
+}
 
-    ovrApp appState;
+ovrApp appState;
 
-    XrInstance ovrApp_GetInstance() {
-        return appState.Instance;
+XrInstance ovrApp_GetInstance() {
+    return appState.Instance;
+}
+
+static XrActionSet CreateActionSet(int priority, const char *name, const char *localizedName) {
+    XrActionSetCreateInfo asci = {XR_TYPE_ACTION_SET_CREATE_INFO};
+    asci.priority = priority;
+    strcpy(asci.actionSetName, name);
+    strcpy(asci.localizedActionSetName, localizedName);
+    XrActionSet actionSet = XR_NULL_HANDLE;
+    OXR(xrCreateActionSet(appState.Instance, &asci, &actionSet));
+    return actionSet;
+}
+
+static XrAction CreateAction(
+        XrActionSet actionSet,
+        XrActionType type,
+        const char *actionName,
+        const char *localizedName,
+        int countSubactionPaths,
+        XrPath *subactionPaths) {
+    ALOGV("CreateAction %s, %" PRIi32, actionName, countSubactionPaths);
+
+    XrActionCreateInfo aci = {XR_TYPE_ACTION_CREATE_INFO};
+    aci.actionType = type;
+    if (countSubactionPaths > 0) {
+        aci.countSubactionPaths = countSubactionPaths;
+        aci.subactionPaths = subactionPaths;
     }
+    strcpy(aci.actionName, actionName);
+    strcpy(aci.localizedActionName, localizedName ? localizedName : actionName);
+    XrAction action = XR_NULL_HANDLE;
+    OXR(xrCreateAction(actionSet, &aci, &action));
+    return action;
+}
 
-    static XrActionSet CreateActionSet(int priority, const char *name, const char *localizedName) {
-        XrActionSetCreateInfo asci = {XR_TYPE_ACTION_SET_CREATE_INFO};
-        asci.priority = priority;
-        strcpy(asci.actionSetName, name);
-        strcpy(asci.localizedActionSetName, localizedName);
-        XrActionSet actionSet = XR_NULL_HANDLE;
-        OXR(xrCreateActionSet(appState.Instance, &asci, &actionSet));
-        return actionSet;
-    }
+static XrActionSuggestedBinding
+ActionSuggestedBinding(XrAction action, const char *bindingString) {
+    XrActionSuggestedBinding asb;
+    asb.action = action;
+    XrPath bindingPath;
+    OXR(xrStringToPath(appState.Instance, bindingString, &bindingPath));
+    asb.binding = bindingPath;
+    return asb;
+}
 
-    static XrAction CreateAction(
-            XrActionSet actionSet,
-            XrActionType type,
-            const char *actionName,
-            const char *localizedName,
-            int countSubactionPaths,
-            XrPath *subactionPaths) {
-        ALOGV("CreateAction %s, %" PRIi32, actionName, countSubactionPaths);
+static XrSpace CreateActionSpace(XrAction poseAction, XrPath subactionPath) {
+    XrActionSpaceCreateInfo asci = {XR_TYPE_ACTION_SPACE_CREATE_INFO};
+    asci.action = poseAction;
+    asci.poseInActionSpace.orientation.w = 1.0f;
+    asci.subactionPath = subactionPath;
+    XrSpace actionSpace = XR_NULL_HANDLE;
+    OXR(xrCreateActionSpace(appState.Session, &asci, &actionSpace));
+    return actionSpace;
+}
 
-        XrActionCreateInfo aci = {XR_TYPE_ACTION_CREATE_INFO};
-        aci.actionType = type;
-        if (countSubactionPaths > 0) {
-            aci.countSubactionPaths = countSubactionPaths;
-            aci.subactionPaths = subactionPaths;
-        }
-        strcpy(aci.actionName, actionName);
-        strcpy(aci.localizedActionName, localizedName ? localizedName : actionName);
-        XrAction action = XR_NULL_HANDLE;
-        OXR(xrCreateAction(actionSet, &aci, &action));
-        return action;
-    }
+static XrActionStateBoolean GetActionStateBoolean(XrAction action) {
+    XrActionStateGetInfo getInfo = {XR_TYPE_ACTION_STATE_GET_INFO};
+    getInfo.action = action;
 
-    static XrActionSuggestedBinding
-    ActionSuggestedBinding(XrAction action, const char *bindingString) {
-        XrActionSuggestedBinding asb;
-        asb.action = action;
-        XrPath bindingPath;
-        OXR(xrStringToPath(appState.Instance, bindingString, &bindingPath));
-        asb.binding = bindingPath;
-        return asb;
-    }
+    XrActionStateBoolean state = {XR_TYPE_ACTION_STATE_BOOLEAN};
 
-    static XrSpace CreateActionSpace(XrAction poseAction, XrPath subactionPath) {
-        XrActionSpaceCreateInfo asci = {XR_TYPE_ACTION_SPACE_CREATE_INFO};
-        asci.action = poseAction;
-        asci.poseInActionSpace.orientation.w = 1.0f;
-        asci.subactionPath = subactionPath;
-        XrSpace actionSpace = XR_NULL_HANDLE;
-        OXR(xrCreateActionSpace(appState.Session, &asci, &actionSpace));
-        return actionSpace;
-    }
+    OXR(xrGetActionStateBoolean(appState.Session, &getInfo, &state));
+    return state;
+}
 
-    static XrActionStateBoolean GetActionStateBoolean(XrAction action) {
-        XrActionStateGetInfo getInfo = {XR_TYPE_ACTION_STATE_GET_INFO};
-        getInfo.action = action;
+static XrActionStateFloat GetActionStateFloat(XrAction action) {
+    XrActionStateGetInfo getInfo = {XR_TYPE_ACTION_STATE_GET_INFO};
+    getInfo.action = action;
 
-        XrActionStateBoolean state = {XR_TYPE_ACTION_STATE_BOOLEAN};
+    XrActionStateFloat state = {XR_TYPE_ACTION_STATE_FLOAT};
 
-        OXR(xrGetActionStateBoolean(appState.Session, &getInfo, &state));
-        return state;
-    }
+    OXR(xrGetActionStateFloat(appState.Session, &getInfo, &state));
+    return state;
+}
 
-    static XrActionStateFloat GetActionStateFloat(XrAction action) {
-        XrActionStateGetInfo getInfo = {XR_TYPE_ACTION_STATE_GET_INFO};
-        getInfo.action = action;
+static XrActionStateVector2f GetActionStateVector2(XrAction action) {
+    XrActionStateGetInfo getInfo = {XR_TYPE_ACTION_STATE_GET_INFO};
+    getInfo.action = action;
 
-        XrActionStateFloat state = {XR_TYPE_ACTION_STATE_FLOAT};
+    XrActionStateVector2f state = {XR_TYPE_ACTION_STATE_VECTOR2F};
 
-        OXR(xrGetActionStateFloat(appState.Session, &getInfo, &state));
-        return state;
-    }
+    OXR(xrGetActionStateVector2f(appState.Session, &getInfo, &state));
+    return state;
+}
 
-    static XrActionStateVector2f GetActionStateVector2(XrAction action) {
-        XrActionStateGetInfo getInfo = {XR_TYPE_ACTION_STATE_GET_INFO};
-        getInfo.action = action;
+static bool ActionPoseIsActive(XrAction action, XrPath subactionPath) {
+    XrActionStateGetInfo getInfo = {XR_TYPE_ACTION_STATE_GET_INFO};
+    getInfo.action = action;
+    getInfo.subactionPath = subactionPath;
 
-        XrActionStateVector2f state = {XR_TYPE_ACTION_STATE_VECTOR2F};
+    XrActionStatePose state = {XR_TYPE_ACTION_STATE_POSE};
+    OXR(xrGetActionStatePose(appState.Session, &getInfo, &state));
+    return state.isActive != XR_FALSE;
+}
 
-        OXR(xrGetActionStateVector2f(appState.Session, &getInfo, &state));
-        return state;
-    }
+typedef struct {
+    XrSpaceLocation loc;
+    XrSpaceVelocity vel;
+} LocVel;
 
-    static bool ActionPoseIsActive(XrAction action, XrPath subactionPath) {
-        XrActionStateGetInfo getInfo = {XR_TYPE_ACTION_STATE_GET_INFO};
-        getInfo.action = action;
-        getInfo.subactionPath = subactionPath;
-
-        XrActionStatePose state = {XR_TYPE_ACTION_STATE_POSE};
-        OXR(xrGetActionStatePose(appState.Session, &getInfo, &state));
-        return state.isActive != XR_FALSE;
-    }
-
-    typedef struct {
-        XrSpaceLocation loc;
-        XrSpaceVelocity vel;
-    } LocVel;
-
-    static LocVel GetSpaceLocVel(XrSpace space, XrTime time) {
-        LocVel lv = {{XR_TYPE_SPACE_LOCATION},
-                     {XR_TYPE_SPACE_VELOCITY}};
-        lv.loc.next = &lv.vel;
-        OXR(xrLocateSpace(space, appState.CurrentSpace, time, &lv.loc));
-        lv.loc.next = NULL; // pointer no longer valid or necessary
-        return lv;
-    }
+static LocVel GetSpaceLocVel(XrSpace space, XrTime time) {
+    LocVel lv = {{XR_TYPE_SPACE_LOCATION},
+                 {XR_TYPE_SPACE_VELOCITY}};
+    lv.loc.next = &lv.vel;
+    OXR(xrLocateSpace(space, appState.CurrentSpace, time, &lv.loc));
+    lv.loc.next = NULL; // pointer no longer valid or necessary
+    return lv;
+}
 
 /**
  * This is the main entry point of a native application that is using
  * android_native_app_glue.  It runs in its own thread, with its own
  * event loop for receiving input events and doing other things.
  */
-    void android_main(struct android_app *app) {
-        ALOGV("----------------------------------------------------------------");
-        ALOGV("android_app_entry()");
-        ALOGV("    android_main()");
+void android_main(struct android_app *app) {
+    ALOGV("----------------------------------------------------------------");
+    ALOGV("android_app_entry()");
+    ALOGV("    android_main()");
 
-        JNIEnv *Env;
+    JNIEnv *Env;
 #if defined(__cplusplus)
-        app->activity->vm->AttachCurrentThread(&Env, nullptr);
+    app->activity->vm->AttachCurrentThread(&Env, nullptr);
 #else
-        (*app->activity->vm)->AttachCurrentThread(app->activity->vm, &Env, NULL);
+    (*app->activity->vm)->AttachCurrentThread(app->activity->vm, &Env, NULL);
 #endif
 
-        // Note that AttachCurrentThread will reset the thread name.
-        prctl(PR_SET_NAME, (long) "OVR::Main", 0, 0, 0);
+    // Note that AttachCurrentThread will reset the thread name.
+    prctl(PR_SET_NAME, (long) "OVR::Main", 0, 0, 0);
 
-        ovrApp_Clear(&appState);
+    ovrApp_Clear(&appState);
 
-        PFN_xrInitializeLoaderKHR xrInitializeLoaderKHR;
-        xrGetInstanceProcAddr(
-                XR_NULL_HANDLE, "xrInitializeLoaderKHR",
-                (PFN_xrVoidFunction *) &xrInitializeLoaderKHR);
-        if (xrInitializeLoaderKHR != NULL) {
-            XrLoaderInitInfoAndroidKHR loaderInitializeInfoAndroid = {
-                    XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR};
-            loaderInitializeInfoAndroid.applicationVM = app->activity->vm;
-            loaderInitializeInfoAndroid.applicationContext = app->activity->clazz;
-            xrInitializeLoaderKHR((XrLoaderInitInfoBaseHeaderKHR *) &loaderInitializeInfoAndroid);
+    PFN_xrInitializeLoaderKHR xrInitializeLoaderKHR;
+    xrGetInstanceProcAddr(
+            XR_NULL_HANDLE, "xrInitializeLoaderKHR",
+            (PFN_xrVoidFunction *) &xrInitializeLoaderKHR);
+    if (xrInitializeLoaderKHR != NULL) {
+        XrLoaderInitInfoAndroidKHR loaderInitializeInfoAndroid = {
+                XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR};
+        loaderInitializeInfoAndroid.applicationVM = app->activity->vm;
+        loaderInitializeInfoAndroid.applicationContext = app->activity->clazz;
+        xrInitializeLoaderKHR((XrLoaderInitInfoBaseHeaderKHR *) &loaderInitializeInfoAndroid);
+    }
+
+    // Log available layers.
+    {
+        uint32_t numLayers = 0;
+        OXR(xrEnumerateApiLayerProperties(0, &numLayers, NULL));
+
+        XrApiLayerProperties *layerProperties =
+                (XrApiLayerProperties *) malloc(numLayers * sizeof(XrApiLayerProperties));
+
+        for (uint32_t i = 0; i < numLayers; i++) {
+            layerProperties[i].type = XR_TYPE_API_LAYER_PROPERTIES;
+            layerProperties[i].next = NULL;
         }
 
-        // Log available layers.
-        {
-            uint32_t numLayers = 0;
-            OXR(xrEnumerateApiLayerProperties(0, &numLayers, NULL));
+        OXR(xrEnumerateApiLayerProperties(numLayers, &numLayers, layerProperties));
 
-            XrApiLayerProperties *layerProperties =
-                    (XrApiLayerProperties *) malloc(numLayers * sizeof(XrApiLayerProperties));
-
-            for (uint32_t i = 0; i < numLayers; i++) {
-                layerProperties[i].type = XR_TYPE_API_LAYER_PROPERTIES;
-                layerProperties[i].next = NULL;
-            }
-
-            OXR(xrEnumerateApiLayerProperties(numLayers, &numLayers, layerProperties));
-
-            for (uint32_t i = 0; i < numLayers; i++) {
-                ALOGV("Found layer %s", layerProperties[i].layerName);
-            }
-
-            free(layerProperties);
+        for (uint32_t i = 0; i < numLayers; i++) {
+            ALOGV("Found layer %s", layerProperties[i].layerName);
         }
 
-        // Check that the extensions required are present.
-        const char *const requiredExtensionNames[] = {
-                XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME,
-                XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME,
-                XR_KHR_ANDROID_THREAD_SETTINGS_EXTENSION_NAME,
-                XR_KHR_COMPOSITION_LAYER_CUBE_EXTENSION_NAME,
-                XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME,
-                XR_KHR_COMPOSITION_LAYER_EQUIRECT2_EXTENSION_NAME,
-                XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME,
-                XR_FB_COLOR_SPACE_EXTENSION_NAME,
-                XR_FB_SWAPCHAIN_UPDATE_STATE_EXTENSION_NAME,
-                XR_FB_SWAPCHAIN_UPDATE_STATE_OPENGL_ES_EXTENSION_NAME,
-                XR_FB_FOVEATION_EXTENSION_NAME,
-                XR_FB_FOVEATION_CONFIGURATION_EXTENSION_NAME};
-        const uint32_t numRequiredExtensions =
-                sizeof(requiredExtensionNames) / sizeof(requiredExtensionNames[0]);
+        free(layerProperties);
+    }
 
-        // Check the list of required extensions against what is supported by the runtime.
-        {
-            uint32_t numExtensions = 0;
-            OXR(xrEnumerateInstanceExtensionProperties(
-                    NULL, 0, &numExtensions, NULL));
-            ALOGV("xrEnumerateInstanceExtensionProperties found %u extension(s).", numExtensions);
+    // Check that the extensions required are present.
+    const char *const requiredExtensionNames[] = {
+            XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME,
+            XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME,
+            XR_KHR_ANDROID_THREAD_SETTINGS_EXTENSION_NAME,
+            XR_KHR_COMPOSITION_LAYER_CUBE_EXTENSION_NAME,
+            XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME,
+            XR_KHR_COMPOSITION_LAYER_EQUIRECT2_EXTENSION_NAME,
+            XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME,
+            XR_FB_COLOR_SPACE_EXTENSION_NAME,
+            XR_FB_SWAPCHAIN_UPDATE_STATE_EXTENSION_NAME,
+            XR_FB_SWAPCHAIN_UPDATE_STATE_OPENGL_ES_EXTENSION_NAME,
+            XR_FB_FOVEATION_EXTENSION_NAME,
+            XR_FB_FOVEATION_CONFIGURATION_EXTENSION_NAME};
+    const uint32_t numRequiredExtensions =
+            sizeof(requiredExtensionNames) / sizeof(requiredExtensionNames[0]);
 
-            XrExtensionProperties *extensionProperties =
-                    (XrExtensionProperties *) malloc(numExtensions * sizeof(XrExtensionProperties));
+    // Check the list of required extensions against what is supported by the runtime.
+    {
+        uint32_t numExtensions = 0;
+        OXR(xrEnumerateInstanceExtensionProperties(
+                NULL, 0, &numExtensions, NULL));
+        ALOGV("xrEnumerateInstanceExtensionProperties found %u extension(s).", numExtensions);
 
-            for (uint32_t i = 0; i < numExtensions; i++) {
-                extensionProperties[i].type = XR_TYPE_EXTENSION_PROPERTIES;
-                extensionProperties[i].next = NULL;
-            }
+        XrExtensionProperties *extensionProperties =
+                (XrExtensionProperties *) malloc(numExtensions * sizeof(XrExtensionProperties));
 
-            OXR(xrEnumerateInstanceExtensionProperties(
-                    NULL, numExtensions, &numExtensions, extensionProperties));
-            for (uint32_t i = 0; i < numExtensions; i++) {
-                ALOGV("Extension #%d = '%s'.", i, extensionProperties[i].extensionName);
-            }
-
-            for (uint32_t i = 0; i < numRequiredExtensions; i++) {
-                bool found = false;
-                for (uint32_t j = 0; j < numExtensions; j++) {
-                    if (!strcmp(requiredExtensionNames[i], extensionProperties[j].extensionName)) {
-                        ALOGV("Found required extension %s", requiredExtensionNames[i]);
-                        found = true;
-                        break;
-                    }
-                }
-                if (!found) {
-                    ALOGE("Failed to find required extension %s", requiredExtensionNames[i]);
-                    exit(1);
-                }
-            }
-
-            free(extensionProperties);
+        for (uint32_t i = 0; i < numExtensions; i++) {
+            extensionProperties[i].type = XR_TYPE_EXTENSION_PROPERTIES;
+            extensionProperties[i].next = NULL;
         }
 
-        // Create the OpenXR instance.
-        XrApplicationInfo appInfo;
-        memset(&appInfo, 0, sizeof(appInfo));
-        strcpy(appInfo.applicationName, "OpenXR_NativeActivity");
-        appInfo.applicationVersion = 0;
-        strcpy(appInfo.engineName, "Oculus Mobile Sample");
-        appInfo.engineVersion = 0;
-        appInfo.apiVersion = XR_API_VERSION_1_0;
-
-        XrInstanceCreateInfo instanceCreateInfo = {XR_TYPE_INSTANCE_CREATE_INFO};
-        instanceCreateInfo.createFlags = 0;
-        instanceCreateInfo.applicationInfo = appInfo;
-        instanceCreateInfo.enabledApiLayerCount = 0;
-        instanceCreateInfo.enabledApiLayerNames = NULL;
-        instanceCreateInfo.enabledExtensionCount = numRequiredExtensions;
-        instanceCreateInfo.enabledExtensionNames = requiredExtensionNames;
-
-        XrResult initResult;
-        OXR(initResult = xrCreateInstance(&instanceCreateInfo, &appState.Instance));
-        if (initResult != XR_SUCCESS) {
-            ALOGE("Failed to create XR instance: %d.", initResult);
-            exit(1);
+        OXR(xrEnumerateInstanceExtensionProperties(
+                NULL, numExtensions, &numExtensions, extensionProperties));
+        for (uint32_t i = 0; i < numExtensions; i++) {
+            ALOGV("Extension #%d = '%s'.", i, extensionProperties[i].extensionName);
         }
 
-        XrInstanceProperties instanceInfo = {XR_TYPE_INSTANCE_PROPERTIES};
-        OXR(xrGetInstanceProperties(appState.Instance, &instanceInfo));
-        ALOGV(
-                "Runtime %s: Version : %u.%u.%u",
-                instanceInfo.runtimeName,
-                XR_VERSION_MAJOR(instanceInfo.runtimeVersion),
-                XR_VERSION_MINOR(instanceInfo.runtimeVersion),
-                XR_VERSION_PATCH(instanceInfo.runtimeVersion));
-
-        XrSystemGetInfo systemGetInfo = {XR_TYPE_SYSTEM_GET_INFO};
-        systemGetInfo.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
-
-        XrSystemId systemId;
-        OXR(initResult = xrGetSystem(appState.Instance, &systemGetInfo, &systemId));
-        if (initResult != XR_SUCCESS) {
-            if (initResult == XR_ERROR_FORM_FACTOR_UNAVAILABLE) {
-                ALOGE("Failed to get system; the specified form factor is not available. Is your headset connected?");
-            } else {
-                ALOGE("xrGetSystem failed, error %d", initResult);
-            }
-            exit(1);
-        }
-
-        XrSystemColorSpacePropertiesFB colorSpacePropertiesFB = {
-                XR_TYPE_SYSTEM_COLOR_SPACE_PROPERTIES_FB};
-
-        XrSystemProperties systemProperties = {XR_TYPE_SYSTEM_PROPERTIES};
-        systemProperties.next = &colorSpacePropertiesFB;
-        OXR(xrGetSystemProperties(appState.Instance, systemId, &systemProperties));
-
-        ALOGV(
-                "System Properties: Name=%s VendorId=%x",
-                systemProperties.systemName,
-                systemProperties.vendorId);
-        ALOGV(
-                "System Graphics Properties: MaxWidth=%d MaxHeight=%d MaxLayers=%d",
-                systemProperties.graphicsProperties.maxSwapchainImageWidth,
-                systemProperties.graphicsProperties.maxSwapchainImageHeight,
-                systemProperties.graphicsProperties.maxLayerCount);
-        ALOGV(
-                "System Tracking Properties: OrientationTracking=%s PositionTracking=%s",
-                systemProperties.trackingProperties.orientationTracking ? "True" : "False",
-                systemProperties.trackingProperties.positionTracking ? "True" : "False");
-
-        ALOGV("System Color Space Properties: colorspace=%d", colorSpacePropertiesFB.colorSpace);
-
-        assert(ovrMaxLayerCount <= systemProperties.graphicsProperties.maxLayerCount);
-
-        // Get the graphics requirements.
-        PFN_xrGetOpenGLESGraphicsRequirementsKHR pfnGetOpenGLESGraphicsRequirementsKHR = NULL;
-        OXR(xrGetInstanceProcAddr(
-                appState.Instance,
-                "xrGetOpenGLESGraphicsRequirementsKHR",
-                (PFN_xrVoidFunction *) (&pfnGetOpenGLESGraphicsRequirementsKHR)));
-
-        XrGraphicsRequirementsOpenGLESKHR graphicsRequirements = {
-                XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR};
-        OXR(pfnGetOpenGLESGraphicsRequirementsKHR(appState.Instance, systemId,
-                                                  &graphicsRequirements));
-
-        // Create the EGL Context
-        ovrEgl_CreateContext(&appState.Egl, NULL);
-
-        // Check the graphics requirements.
-        int eglMajor = 0;
-        int eglMinor = 0;
-        glGetIntegerv(GL_MAJOR_VERSION, &eglMajor);
-        glGetIntegerv(GL_MINOR_VERSION, &eglMinor);
-        const XrVersion eglVersion = XR_MAKE_VERSION(eglMajor, eglMinor, 0);
-        if (eglVersion < graphicsRequirements.minApiVersionSupported ||
-            eglVersion > graphicsRequirements.maxApiVersionSupported) {
-            ALOGE("GLES version %d.%d not supported", eglMajor, eglMinor);
-            exit(0);
-        }
-
-        appState.CpuLevel = CPU_LEVEL;
-        appState.GpuLevel = GPU_LEVEL;
-        appState.MainThreadTid = gettid();
-
-        appState.SystemId = systemId;
-
-        // Create the OpenXR Session.
-        XrGraphicsBindingOpenGLESAndroidKHR graphicsBindingAndroidGLES = {
-                XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR};
-        graphicsBindingAndroidGLES.display = appState.Egl.Display;
-        graphicsBindingAndroidGLES.config = appState.Egl.Config;
-        graphicsBindingAndroidGLES.context = appState.Egl.Context;
-
-        XrSessionCreateInfo sessionCreateInfo = {XR_TYPE_SESSION_CREATE_INFO};
-        sessionCreateInfo.next = &graphicsBindingAndroidGLES;
-        sessionCreateInfo.createFlags = 0;
-        sessionCreateInfo.systemId = appState.SystemId;
-
-        OXR(initResult = xrCreateSession(appState.Instance, &sessionCreateInfo, &appState.Session));
-        if (initResult != XR_SUCCESS) {
-            ALOGE("Failed to create XR session: %d.", initResult);
-            exit(1);
-        }
-
-        // App only supports the primary stereo view config.
-        const XrViewConfigurationType supportedViewConfigType =
-                XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
-
-        // Enumerate the viewport configurations.
-        uint32_t viewportConfigTypeCount = 0;
-        OXR(xrEnumerateViewConfigurations(
-                appState.Instance, appState.SystemId, 0, &viewportConfigTypeCount, NULL));
-
-        XrViewConfigurationType *viewportConfigurationTypes =
-                (XrViewConfigurationType *) malloc(
-                        viewportConfigTypeCount * sizeof(XrViewConfigurationType));
-
-        OXR(xrEnumerateViewConfigurations(
-                appState.Instance,
-                appState.SystemId,
-                viewportConfigTypeCount,
-                &viewportConfigTypeCount,
-                viewportConfigurationTypes));
-
-        ALOGV("Available Viewport Configuration Types: %d", viewportConfigTypeCount);
-
-        for (uint32_t i = 0; i < viewportConfigTypeCount; i++) {
-            const XrViewConfigurationType viewportConfigType = viewportConfigurationTypes[i];
-
-            ALOGV(
-                    "Viewport configuration type %d : %s",
-                    viewportConfigType,
-                    viewportConfigType == supportedViewConfigType ? "Selected" : "");
-
-            XrViewConfigurationProperties viewportConfig = {XR_TYPE_VIEW_CONFIGURATION_PROPERTIES};
-            OXR(xrGetViewConfigurationProperties(
-                    appState.Instance, appState.SystemId, viewportConfigType, &viewportConfig));
-            ALOGV(
-                    "FovMutable=%s ConfigurationType %d",
-                    viewportConfig.fovMutable ? "true" : "false",
-                    viewportConfig.viewConfigurationType);
-
-            uint32_t viewCount;
-            OXR(xrEnumerateViewConfigurationViews(
-                    appState.Instance, appState.SystemId, viewportConfigType, 0, &viewCount, NULL));
-
-            if (viewCount > 0) {
-                XrViewConfigurationView *elements =
-                        (XrViewConfigurationView *) malloc(
-                                viewCount * sizeof(XrViewConfigurationView));
-
-                for (uint32_t e = 0; e < viewCount; e++) {
-                    elements[e].type = XR_TYPE_VIEW_CONFIGURATION_VIEW;
-                    elements[e].next = NULL;
-                }
-
-                OXR(xrEnumerateViewConfigurationViews(
-                        appState.Instance,
-                        appState.SystemId,
-                        viewportConfigType,
-                        viewCount,
-                        &viewCount,
-                        elements));
-
-                // Log the view config info for each view type for debugging purposes.
-                for (uint32_t e = 0; e < viewCount; e++) {
-                    const XrViewConfigurationView *element = &elements[e];
-
-                    ALOGV(
-                            "Viewport [%d]: Recommended Width=%d Height=%d SampleCount=%d",
-                            e,
-                            element->recommendedImageRectWidth,
-                            element->recommendedImageRectHeight,
-                            element->recommendedSwapchainSampleCount);
-
-                    ALOGV(
-                            "Viewport [%d]: Max Width=%d Height=%d SampleCount=%d",
-                            e,
-                            element->maxImageRectWidth,
-                            element->maxImageRectHeight,
-                            element->maxSwapchainSampleCount);
-                }
-
-                // Cache the view config properties for the selected config type.
-                if (viewportConfigType == supportedViewConfigType) {
-                    assert(viewCount == ovrMaxNumEyes);
-                    for (uint32_t e = 0; e < viewCount; e++) {
-                        appState.ViewConfigurationView[e] = elements[e];
-                    }
-                }
-
-                free(elements);
-            } else {
-                ALOGE("Empty viewport configuration type: %d", viewCount);
-            }
-        }
-
-        free(viewportConfigurationTypes);
-
-        // Get the viewport configuration info for the chosen viewport configuration type.
-        appState.ViewportConfig.type = XR_TYPE_VIEW_CONFIGURATION_PROPERTIES;
-
-        OXR(xrGetViewConfigurationProperties(
-                appState.Instance, appState.SystemId, supportedViewConfigType,
-                &appState.ViewportConfig));
-
-        // Enumerate the supported color space options for the system.
-        {
-            PFN_xrEnumerateColorSpacesFB pfnxrEnumerateColorSpacesFB = NULL;
-            OXR(xrGetInstanceProcAddr(
-                    appState.Instance,
-                    "xrEnumerateColorSpacesFB",
-                    (PFN_xrVoidFunction *) (&pfnxrEnumerateColorSpacesFB)));
-
-            uint32_t colorSpaceCountOutput = 0;
-            OXR(pfnxrEnumerateColorSpacesFB(appState.Session, 0, &colorSpaceCountOutput, NULL));
-
-            XrColorSpaceFB *colorSpaces =
-                    (XrColorSpaceFB *) malloc(colorSpaceCountOutput * sizeof(XrColorSpaceFB));
-
-            OXR(pfnxrEnumerateColorSpacesFB(
-                    appState.Session, colorSpaceCountOutput, &colorSpaceCountOutput, colorSpaces));
-            ALOGV("Supported ColorSpaces:");
-
-            for (uint32_t i = 0; i < colorSpaceCountOutput; i++) {
-                ALOGV("%d:%d", i, colorSpaces[i]);
-            }
-
-            const XrColorSpaceFB requestColorSpace = XR_COLOR_SPACE_REC2020_FB;
-
-            PFN_xrSetColorSpaceFB pfnxrSetColorSpaceFB = NULL;
-            OXR(xrGetInstanceProcAddr(
-                    appState.Instance, "xrSetColorSpaceFB",
-                    (PFN_xrVoidFunction *) (&pfnxrSetColorSpaceFB)));
-
-            OXR(pfnxrSetColorSpaceFB(appState.Session, requestColorSpace));
-
-            free(colorSpaces);
-        }
-
-        // Get the supported display refresh rates for the system.
-        {
-            PFN_xrEnumerateDisplayRefreshRatesFB pfnxrEnumerateDisplayRefreshRatesFB = NULL;
-            OXR(xrGetInstanceProcAddr(
-                    appState.Instance,
-                    "xrEnumerateDisplayRefreshRatesFB",
-                    (PFN_xrVoidFunction *) (&pfnxrEnumerateDisplayRefreshRatesFB)));
-
-            OXR(pfnxrEnumerateDisplayRefreshRatesFB(
-                    appState.Session, 0, &appState.NumSupportedDisplayRefreshRates, NULL));
-
-            appState.SupportedDisplayRefreshRates =
-                    (float *) malloc(appState.NumSupportedDisplayRefreshRates * sizeof(float));
-            OXR(pfnxrEnumerateDisplayRefreshRatesFB(
-                    appState.Session,
-                    appState.NumSupportedDisplayRefreshRates,
-                    &appState.NumSupportedDisplayRefreshRates,
-                    appState.SupportedDisplayRefreshRates));
-            ALOGV("Supported Refresh Rates:");
-            for (uint32_t i = 0; i < appState.NumSupportedDisplayRefreshRates; i++) {
-                ALOGV("%d:%f", i, appState.SupportedDisplayRefreshRates[i]);
-            }
-
-            OXR(xrGetInstanceProcAddr(
-                    appState.Instance,
-                    "xrGetDisplayRefreshRateFB",
-                    (PFN_xrVoidFunction *) (&appState.pfnGetDisplayRefreshRate)));
-
-            float currentDisplayRefreshRate = 0.0f;
-            OXR(appState.pfnGetDisplayRefreshRate(appState.Session, &currentDisplayRefreshRate));
-            ALOGV("Current System Display Refresh Rate: %f", currentDisplayRefreshRate);
-
-            OXR(xrGetInstanceProcAddr(
-                    appState.Instance,
-                    "xrRequestDisplayRefreshRateFB",
-                    (PFN_xrVoidFunction *) (&appState.pfnRequestDisplayRefreshRate)));
-
-            // Test requesting the system default.
-            OXR(appState.pfnRequestDisplayRefreshRate(appState.Session, 0.0f));
-            ALOGV("Requesting system default display refresh rate");
-        }
-
-        bool stageSupported = false;
-
-        uint32_t numOutputSpaces = 0;
-        OXR(xrEnumerateReferenceSpaces(appState.Session, 0, &numOutputSpaces, NULL));
-
-        XrReferenceSpaceType *referenceSpaces =
-                (XrReferenceSpaceType *) malloc(numOutputSpaces * sizeof(XrReferenceSpaceType));
-
-        OXR(xrEnumerateReferenceSpaces(
-                appState.Session, numOutputSpaces, &numOutputSpaces, referenceSpaces));
-
-        for (uint32_t i = 0; i < numOutputSpaces; i++) {
-            if (referenceSpaces[i] == XR_REFERENCE_SPACE_TYPE_STAGE) {
-                stageSupported = true;
-                break;
-            }
-        }
-
-        free(referenceSpaces);
-
-        // Create a space to the first path
-        XrReferenceSpaceCreateInfo spaceCreateInfo = {XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
-        spaceCreateInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
-        spaceCreateInfo.poseInReferenceSpace.orientation.w = 1.0f;
-        OXR(xrCreateReferenceSpace(appState.Session, &spaceCreateInfo, &appState.HeadSpace));
-
-        spaceCreateInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
-        OXR(xrCreateReferenceSpace(appState.Session, &spaceCreateInfo, &appState.LocalSpace));
-
-        // Create a default stage space to use if SPACE_TYPE_STAGE is not
-        // supported, or calls to xrGetReferenceSpaceBoundsRect fail.
-        {
-            spaceCreateInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
-            spaceCreateInfo.poseInReferenceSpace.position.y = -1.6750f;
-            OXR(xrCreateReferenceSpace(appState.Session, &spaceCreateInfo,
-                                       &appState.FakeStageSpace));
-            ALOGV("Created fake stage space from local space with offset");
-            appState.CurrentSpace = appState.FakeStageSpace;
-        }
-
-        if (stageSupported) {
-            spaceCreateInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_STAGE;
-            spaceCreateInfo.poseInReferenceSpace.position.y = 0.0f;
-            OXR(xrCreateReferenceSpace(appState.Session, &spaceCreateInfo, &appState.StageSpace));
-            ALOGV("Created stage space");
-            appState.CurrentSpace = appState.StageSpace;
-        }
-
-        XrView *projections = (XrView *) (malloc(ovrMaxNumEyes * sizeof(XrView)));
-        for (int eye = 0; eye < ovrMaxNumEyes; eye++) {
-            memset(&projections[eye], 0, sizeof(XrView));
-            projections[eye].type = XR_TYPE_VIEW;
-        }
-
-        // Actions
-        XrActionSet runningActionSet =
-                CreateActionSet(1, "running_action_set", "Action Set used on main loop");
-        XrAction toggleAction =
-                CreateAction(runningActionSet, XR_ACTION_TYPE_BOOLEAN_INPUT, "toggle", "Toggle", 0,
-                             NULL);
-        XrAction moveOnXAction = CreateAction(
-                runningActionSet, XR_ACTION_TYPE_FLOAT_INPUT, "move_on_x", "Move on X", 0, NULL);
-        XrAction moveOnYAction = CreateAction(
-                runningActionSet, XR_ACTION_TYPE_FLOAT_INPUT, "move_on_y", "Move on Y", 0, NULL);
-        XrAction moveOnJoystickAction = CreateAction(
-                runningActionSet, XR_ACTION_TYPE_VECTOR2F_INPUT, "move_on_joy", "Move on Joy", 0,
-                NULL);
-        XrAction thumbstickClickAction = CreateAction(
-                runningActionSet,
-                XR_ACTION_TYPE_BOOLEAN_INPUT,
-                "thumbstick_click",
-                "Thumbstick Click",
-                0,
-                NULL);
-
-        XrAction vibrateLeftToggle = CreateAction(
-                runningActionSet,
-                XR_ACTION_TYPE_BOOLEAN_INPUT,
-                "vibrate_left",
-                "Vibrate Left Controller",
-                0,
-                NULL);
-        XrAction vibrateRightToggle = CreateAction(
-                runningActionSet,
-                XR_ACTION_TYPE_BOOLEAN_INPUT,
-                "vibrate_right",
-                "Vibrate Right Controller",
-                0,
-                NULL);
-        XrAction vibrateLeftFeedback = CreateAction(
-                runningActionSet,
-                XR_ACTION_TYPE_VIBRATION_OUTPUT,
-                "vibrate_left_feedback",
-                "Vibrate Left Controller Feedback",
-                0,
-                NULL);
-        XrAction vibrateRightFeedback = CreateAction(
-                runningActionSet,
-                XR_ACTION_TYPE_VIBRATION_OUTPUT,
-                "vibrate_right_feedback",
-                "Vibrate Right Controller Feedback",
-                0,
-                NULL);
-
-        XrPath leftHandPath;
-        OXR(xrStringToPath(appState.Instance, "/user/hand/left", &leftHandPath));
-        XrPath rightHandPath;
-        OXR(xrStringToPath(appState.Instance, "/user/hand/right", &rightHandPath));
-        XrPath handSubactionPaths[2] = {leftHandPath, rightHandPath};
-
-        XrAction aimPoseAction = CreateAction(
-                runningActionSet, XR_ACTION_TYPE_POSE_INPUT, "aim_pose", NULL, 2,
-                handSubactionPaths);
-        XrAction gripPoseAction = CreateAction(
-                runningActionSet, XR_ACTION_TYPE_POSE_INPUT, "grip_pose", NULL, 2,
-                handSubactionPaths);
-
-        XrPath interactionProfilePath = XR_NULL_PATH;
-        XrPath interactionProfilePathTouch = XR_NULL_PATH;
-        XrPath interactionProfilePathKHRSimple = XR_NULL_PATH;
-
-        OXR(xrStringToPath(
-                appState.Instance,
-                "/interaction_profiles/oculus/touch_controller",
-                &interactionProfilePathTouch));
-        OXR(xrStringToPath(
-                appState.Instance,
-                "/interaction_profiles/khr/simple_controller",
-                &interactionProfilePathKHRSimple));
-
-        // Toggle this to force simple as a first choice, otherwise use it as a last resort
-        bool useSimpleProfile = false; /// true;
-        if (useSimpleProfile) {
-            ALOGV("xrSuggestInteractionProfileBindings found bindings for Khronos SIMPLE controller");
-            interactionProfilePath = interactionProfilePathKHRSimple;
-        } else {
-            // Query Set
-            XrActionSet queryActionSet =
-                    CreateActionSet(1, "query_action_set", "Action Set used to query device caps");
-            XrAction dummyAction = CreateAction(
-                    queryActionSet, XR_ACTION_TYPE_BOOLEAN_INPUT, "dummy_action", "Dummy Action", 0,
-                    NULL);
-
-            // Map bindings
-            XrActionSuggestedBinding bindings[1];
-            int currBinding = 0;
-            bindings[currBinding++] =
-                    ActionSuggestedBinding(dummyAction, "/user/hand/right/input/system/click");
-
-            XrInteractionProfileSuggestedBinding suggestedBindings = {
-                    XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
-            suggestedBindings.suggestedBindings = bindings;
-            suggestedBindings.countSuggestedBindings = currBinding;
-
-            // Try all
-            suggestedBindings.interactionProfile = interactionProfilePathTouch;
-            XrResult suggestTouchResult =
-                    xrSuggestInteractionProfileBindings(appState.Instance, &suggestedBindings);
-            OXR(suggestTouchResult);
-
-            if (XR_SUCCESS == suggestTouchResult) {
-                ALOGV("xrSuggestInteractionProfileBindings found bindings for QUEST controller");
-                interactionProfilePath = interactionProfilePathTouch;
-            }
-
-            if (interactionProfilePath == XR_NULL_PATH) {
-                // Simple as a fallback
-                bindings[0] =
-                        ActionSuggestedBinding(dummyAction, "/user/hand/right/input/select/click");
-                suggestedBindings.interactionProfile = interactionProfilePathKHRSimple;
-                XrResult suggestKHRSimpleResult =
-                        xrSuggestInteractionProfileBindings(appState.Instance, &suggestedBindings);
-                OXR(suggestKHRSimpleResult);
-                if (XR_SUCCESS == suggestKHRSimpleResult) {
-                    ALOGV(
-                            "xrSuggestInteractionProfileBindings found bindings for Khronos SIMPLE controller");
-                    interactionProfilePath = interactionProfilePathKHRSimple;
-                } else {
-                    ALOGE("xrSuggestInteractionProfileBindings did NOT find any bindings.");
-                    assert(false);
-                }
-            }
-        }
-
-        // Action creation
-        {
-            // Map bindings
-
-            XrActionSuggestedBinding bindings[22]; // large enough for all profiles
-            int currBinding = 0;
-
-            {
-                if (interactionProfilePath == interactionProfilePathTouch) {
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(toggleAction, "/user/hand/left/input/trigger");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(toggleAction, "/user/hand/right/input/trigger");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(toggleAction, "/user/hand/left/input/x/click");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(toggleAction, "/user/hand/right/input/a/click");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(moveOnXAction,
-                                                   "/user/hand/left/input/squeeze/value");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(moveOnXAction,
-                                                   "/user/hand/right/input/squeeze/value");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(moveOnYAction,
-                                                   "/user/hand/left/input/trigger/value");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(moveOnYAction,
-                                                   "/user/hand/right/input/trigger/value");
-                    bindings[currBinding++] = ActionSuggestedBinding(
-                            moveOnJoystickAction, "/user/hand/left/input/thumbstick");
-                    bindings[currBinding++] = ActionSuggestedBinding(
-                            moveOnJoystickAction, "/user/hand/right/input/thumbstick");
-                    bindings[currBinding++] = ActionSuggestedBinding(
-                            thumbstickClickAction, "/user/hand/left/input/thumbstick/click");
-                    bindings[currBinding++] = ActionSuggestedBinding(
-                            thumbstickClickAction, "/user/hand/right/input/thumbstick/click");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(vibrateLeftToggle,
-                                                   "/user/hand/left/input/y/click");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(vibrateRightToggle,
-                                                   "/user/hand/right/input/b/click");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(vibrateLeftFeedback,
-                                                   "/user/hand/left/output/haptic");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(vibrateRightFeedback,
-                                                   "/user/hand/right/output/haptic");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(aimPoseAction, "/user/hand/left/input/aim/pose");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(aimPoseAction,
-                                                   "/user/hand/right/input/aim/pose");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(gripPoseAction,
-                                                   "/user/hand/left/input/grip/pose");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(gripPoseAction,
-                                                   "/user/hand/right/input/grip/pose");
-                }
-
-                if (interactionProfilePath == interactionProfilePathKHRSimple) {
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(toggleAction,
-                                                   "/user/hand/left/input/select/click");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(toggleAction,
-                                                   "/user/hand/right/input/select/click");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(vibrateLeftToggle,
-                                                   "/user/hand/left/input/menu/click");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(vibrateRightToggle,
-                                                   "/user/hand/right/input/menu/click");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(vibrateLeftFeedback,
-                                                   "/user/hand/left/output/haptic");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(vibrateRightFeedback,
-                                                   "/user/hand/right/output/haptic");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(aimPoseAction, "/user/hand/left/input/aim/pose");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(aimPoseAction,
-                                                   "/user/hand/right/input/aim/pose");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(gripPoseAction,
-                                                   "/user/hand/left/input/grip/pose");
-                    bindings[currBinding++] =
-                            ActionSuggestedBinding(gripPoseAction,
-                                                   "/user/hand/right/input/grip/pose");
-                }
-            }
-
-            XrInteractionProfileSuggestedBinding suggestedBindings = {
-                    XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
-            suggestedBindings.interactionProfile = interactionProfilePath;
-            suggestedBindings.suggestedBindings = bindings;
-            suggestedBindings.countSuggestedBindings = currBinding;
-            OXR(xrSuggestInteractionProfileBindings(appState.Instance, &suggestedBindings));
-
-            // Attach to session
-            XrSessionActionSetsAttachInfo attachInfo = {XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
-            attachInfo.countActionSets = 1;
-            attachInfo.actionSets = &runningActionSet;
-            OXR(xrAttachSessionActionSets(appState.Session, &attachInfo));
-
-            // Enumerate actions
-            XrPath actionPathsBuffer[16];
-            char stringBuffer[256];
-            XrAction actionsToEnumerate[] = {
-                    toggleAction,
-                    moveOnXAction,
-                    moveOnYAction,
-                    moveOnJoystickAction,
-                    thumbstickClickAction,
-                    vibrateLeftToggle,
-                    vibrateRightToggle,
-                    vibrateLeftFeedback,
-                    vibrateRightFeedback,
-                    aimPoseAction,
-                    gripPoseAction,
-            };
-            for (size_t i = 0;
-                 i < sizeof(actionsToEnumerate) / sizeof(actionsToEnumerate[0]); ++i) {
-                XrBoundSourcesForActionEnumerateInfo enumerateInfo = {
-                        XR_TYPE_BOUND_SOURCES_FOR_ACTION_ENUMERATE_INFO};
-                enumerateInfo.action = actionsToEnumerate[i];
-
-                // Get Count
-                uint32_t countOutput = 0;
-                OXR(xrEnumerateBoundSourcesForAction(
-                        appState.Session, &enumerateInfo, 0 /* request size */, &countOutput,
-                        NULL));
-                ALOGV(
-                        "xrEnumerateBoundSourcesForAction action=%lld count=%u",
-                        (long long) enumerateInfo.action,
-                        countOutput);
-
-                if (countOutput < 16) {
-                    OXR(xrEnumerateBoundSourcesForAction(
-                            appState.Session, &enumerateInfo, 16, &countOutput, actionPathsBuffer));
-                    for (uint32_t a = 0; a < countOutput; ++a) {
-                        XrInputSourceLocalizedNameGetInfo nameGetInfo = {
-                                XR_TYPE_INPUT_SOURCE_LOCALIZED_NAME_GET_INFO};
-                        nameGetInfo.sourcePath = actionPathsBuffer[a];
-                        nameGetInfo.whichComponents = XR_INPUT_SOURCE_LOCALIZED_NAME_USER_PATH_BIT |
-                                                      XR_INPUT_SOURCE_LOCALIZED_NAME_INTERACTION_PROFILE_BIT |
-                                                      XR_INPUT_SOURCE_LOCALIZED_NAME_COMPONENT_BIT;
-
-                        uint32_t stringCount = 0u;
-                        OXR(xrGetInputSourceLocalizedName(
-                                appState.Session, &nameGetInfo, 0, &stringCount, NULL));
-                        if (stringCount < 256) {
-                            OXR(xrGetInputSourceLocalizedName(
-                                    appState.Session, &nameGetInfo, 256, &stringCount,
-                                    stringBuffer));
-                            char pathStr[256];
-                            uint32_t strLen = 0;
-                            OXR(xrPathToString(
-                                    appState.Instance,
-                                    actionPathsBuffer[a],
-                                    (uint32_t) sizeof(pathStr),
-                                    &strLen,
-                                    pathStr));
-                            ALOGV(
-                                    "  -> path = %lld `%s` -> `%s`",
-                                    (long long) actionPathsBuffer[a],
-                                    pathStr,
-                                    stringBuffer);
-                        }
-                    }
-                }
-            }
-        }
-
-        XrSpace leftControllerAimSpace = XR_NULL_HANDLE;
-        XrSpace rightControllerAimSpace = XR_NULL_HANDLE;
-        XrSpace leftControllerGripSpace = XR_NULL_HANDLE;
-        XrSpace rightControllerGripSpace = XR_NULL_HANDLE;
-
-        ovrRenderer_Create(
-                appState.Session,
-                &appState.Renderer,
-                appState.ViewConfigurationView[0].recommendedImageRectWidth,
-                appState.ViewConfigurationView[0].recommendedImageRectHeight);
-
-        ovrRenderer_SetFoveation(
-                &appState.Instance,
-                &appState.Session,
-                &appState.Renderer,
-                XR_FOVEATION_LEVEL_HIGH_FB,
-                0,
-                XR_FOVEATION_DYNAMIC_DISABLED_FB);
-
-        app->userData = &appState;
-        app->onAppCmd = app_handle_cmd;
-
-        bool stageBoundsDirty = true;
-
-        // App-specific input
-        float appQuadPositionX = 0.0f;
-        float appQuadPositionY = 0.0f;
-        float appCylPositionX = 0.0f;
-        float appCylPositionY = 0.0f;
-
-        while (app->destroyRequested == 0) {
-            // Read all pending events.
-            for (;;) {
-                int events;
-                struct android_poll_source *source;
-                // If the timeout is zero, returns immediately without blocking.
-                // If the timeout is negative, waits indefinitely until an event appears.
-                const int timeoutMilliseconds =
-                        (appState.Resumed == false && appState.SessionActive == false &&
-                         app->destroyRequested == 0)
-                        ? -1
-                        : 0;
-                if (ALooper_pollAll(timeoutMilliseconds, NULL, &events, (void **) &source) < 0) {
+        for (uint32_t i = 0; i < numRequiredExtensions; i++) {
+            bool found = false;
+            for (uint32_t j = 0; j < numExtensions; j++) {
+                if (!strcmp(requiredExtensionNames[i], extensionProperties[j].extensionName)) {
+                    ALOGV("Found required extension %s", requiredExtensionNames[i]);
+                    found = true;
                     break;
                 }
+            }
+            if (!found) {
+                ALOGE("Failed to find required extension %s", requiredExtensionNames[i]);
+                exit(1);
+            }
+        }
 
-                // Process this event.
-                if (source != NULL) {
-                    source->process(app, source);
+        free(extensionProperties);
+    }
+
+    // Create the OpenXR instance.
+    XrApplicationInfo appInfo;
+    memset(&appInfo, 0, sizeof(appInfo));
+    strcpy(appInfo.applicationName, "OpenXR_NativeActivity");
+    appInfo.applicationVersion = 0;
+    strcpy(appInfo.engineName, "Oculus Mobile Sample");
+    appInfo.engineVersion = 0;
+    appInfo.apiVersion = XR_API_VERSION_1_0;
+
+    XrInstanceCreateInfo instanceCreateInfo = {XR_TYPE_INSTANCE_CREATE_INFO};
+    instanceCreateInfo.createFlags = 0;
+    instanceCreateInfo.applicationInfo = appInfo;
+    instanceCreateInfo.enabledApiLayerCount = 0;
+    instanceCreateInfo.enabledApiLayerNames = NULL;
+    instanceCreateInfo.enabledExtensionCount = numRequiredExtensions;
+    instanceCreateInfo.enabledExtensionNames = requiredExtensionNames;
+
+    XrResult initResult;
+    OXR(initResult = xrCreateInstance(&instanceCreateInfo, &appState.Instance));
+    if (initResult != XR_SUCCESS) {
+        ALOGE("Failed to create XR instance: %d.", initResult);
+        exit(1);
+    }
+
+    XrInstanceProperties instanceInfo = {XR_TYPE_INSTANCE_PROPERTIES};
+    OXR(xrGetInstanceProperties(appState.Instance, &instanceInfo));
+    ALOGV(
+            "Runtime %s: Version : %u.%u.%u",
+            instanceInfo.runtimeName,
+            XR_VERSION_MAJOR(instanceInfo.runtimeVersion),
+            XR_VERSION_MINOR(instanceInfo.runtimeVersion),
+            XR_VERSION_PATCH(instanceInfo.runtimeVersion));
+
+    XrSystemGetInfo systemGetInfo = {XR_TYPE_SYSTEM_GET_INFO};
+    systemGetInfo.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
+
+    XrSystemId systemId;
+    OXR(initResult = xrGetSystem(appState.Instance, &systemGetInfo, &systemId));
+    if (initResult != XR_SUCCESS) {
+        if (initResult == XR_ERROR_FORM_FACTOR_UNAVAILABLE) {
+            ALOGE("Failed to get system; the specified form factor is not available. Is your headset connected?");
+        } else {
+            ALOGE("xrGetSystem failed, error %d", initResult);
+        }
+        exit(1);
+    }
+
+    XrSystemColorSpacePropertiesFB colorSpacePropertiesFB = {
+            XR_TYPE_SYSTEM_COLOR_SPACE_PROPERTIES_FB};
+
+    XrSystemProperties systemProperties = {XR_TYPE_SYSTEM_PROPERTIES};
+    systemProperties.next = &colorSpacePropertiesFB;
+    OXR(xrGetSystemProperties(appState.Instance, systemId, &systemProperties));
+
+    ALOGV(
+            "System Properties: Name=%s VendorId=%x",
+            systemProperties.systemName,
+            systemProperties.vendorId);
+    ALOGV(
+            "System Graphics Properties: MaxWidth=%d MaxHeight=%d MaxLayers=%d",
+            systemProperties.graphicsProperties.maxSwapchainImageWidth,
+            systemProperties.graphicsProperties.maxSwapchainImageHeight,
+            systemProperties.graphicsProperties.maxLayerCount);
+    ALOGV(
+            "System Tracking Properties: OrientationTracking=%s PositionTracking=%s",
+            systemProperties.trackingProperties.orientationTracking ? "True" : "False",
+            systemProperties.trackingProperties.positionTracking ? "True" : "False");
+
+    ALOGV("System Color Space Properties: colorspace=%d", colorSpacePropertiesFB.colorSpace);
+
+    assert(ovrMaxLayerCount <= systemProperties.graphicsProperties.maxLayerCount);
+
+    // Get the graphics requirements.
+    PFN_xrGetOpenGLESGraphicsRequirementsKHR pfnGetOpenGLESGraphicsRequirementsKHR = NULL;
+    OXR(xrGetInstanceProcAddr(
+            appState.Instance,
+            "xrGetOpenGLESGraphicsRequirementsKHR",
+            (PFN_xrVoidFunction *) (&pfnGetOpenGLESGraphicsRequirementsKHR)));
+
+    XrGraphicsRequirementsOpenGLESKHR graphicsRequirements = {
+            XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR};
+    OXR(pfnGetOpenGLESGraphicsRequirementsKHR(appState.Instance, systemId,
+                                              &graphicsRequirements));
+
+    // Create the EGL Context
+    ovrEgl_CreateContext(&appState.Egl, NULL);
+
+    // Check the graphics requirements.
+    int eglMajor = 0;
+    int eglMinor = 0;
+    glGetIntegerv(GL_MAJOR_VERSION, &eglMajor);
+    glGetIntegerv(GL_MINOR_VERSION, &eglMinor);
+    const XrVersion eglVersion = XR_MAKE_VERSION(eglMajor, eglMinor, 0);
+    if (eglVersion < graphicsRequirements.minApiVersionSupported ||
+        eglVersion > graphicsRequirements.maxApiVersionSupported) {
+        ALOGE("GLES version %d.%d not supported", eglMajor, eglMinor);
+        exit(0);
+    }
+
+    appState.CpuLevel = CPU_LEVEL;
+    appState.GpuLevel = GPU_LEVEL;
+    appState.MainThreadTid = gettid();
+
+    appState.SystemId = systemId;
+
+    // Create the OpenXR Session.
+    XrGraphicsBindingOpenGLESAndroidKHR graphicsBindingAndroidGLES = {
+            XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR};
+    graphicsBindingAndroidGLES.display = appState.Egl.Display;
+    graphicsBindingAndroidGLES.config = appState.Egl.Config;
+    graphicsBindingAndroidGLES.context = appState.Egl.Context;
+
+    XrSessionCreateInfo sessionCreateInfo = {XR_TYPE_SESSION_CREATE_INFO};
+    sessionCreateInfo.next = &graphicsBindingAndroidGLES;
+    sessionCreateInfo.createFlags = 0;
+    sessionCreateInfo.systemId = appState.SystemId;
+
+    OXR(initResult = xrCreateSession(appState.Instance, &sessionCreateInfo, &appState.Session));
+    if (initResult != XR_SUCCESS) {
+        ALOGE("Failed to create XR session: %d.", initResult);
+        exit(1);
+    }
+
+    // App only supports the primary stereo view config.
+    const XrViewConfigurationType supportedViewConfigType =
+            XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+
+    // Enumerate the viewport configurations.
+    uint32_t viewportConfigTypeCount = 0;
+    OXR(xrEnumerateViewConfigurations(
+            appState.Instance, appState.SystemId, 0, &viewportConfigTypeCount, NULL));
+
+    XrViewConfigurationType *viewportConfigurationTypes =
+            (XrViewConfigurationType *) malloc(
+                    viewportConfigTypeCount * sizeof(XrViewConfigurationType));
+
+    OXR(xrEnumerateViewConfigurations(
+            appState.Instance,
+            appState.SystemId,
+            viewportConfigTypeCount,
+            &viewportConfigTypeCount,
+            viewportConfigurationTypes));
+
+    ALOGV("Available Viewport Configuration Types: %d", viewportConfigTypeCount);
+
+    for (uint32_t i = 0; i < viewportConfigTypeCount; i++) {
+        const XrViewConfigurationType viewportConfigType = viewportConfigurationTypes[i];
+
+        ALOGV(
+                "Viewport configuration type %d : %s",
+                viewportConfigType,
+                viewportConfigType == supportedViewConfigType ? "Selected" : "");
+
+        XrViewConfigurationProperties viewportConfig = {XR_TYPE_VIEW_CONFIGURATION_PROPERTIES};
+        OXR(xrGetViewConfigurationProperties(
+                appState.Instance, appState.SystemId, viewportConfigType, &viewportConfig));
+        ALOGV(
+                "FovMutable=%s ConfigurationType %d",
+                viewportConfig.fovMutable ? "true" : "false",
+                viewportConfig.viewConfigurationType);
+
+        uint32_t viewCount;
+        OXR(xrEnumerateViewConfigurationViews(
+                appState.Instance, appState.SystemId, viewportConfigType, 0, &viewCount, NULL));
+
+        if (viewCount > 0) {
+            XrViewConfigurationView *elements =
+                    (XrViewConfigurationView *) malloc(
+                            viewCount * sizeof(XrViewConfigurationView));
+
+            for (uint32_t e = 0; e < viewCount; e++) {
+                elements[e].type = XR_TYPE_VIEW_CONFIGURATION_VIEW;
+                elements[e].next = NULL;
+            }
+
+            OXR(xrEnumerateViewConfigurationViews(
+                    appState.Instance,
+                    appState.SystemId,
+                    viewportConfigType,
+                    viewCount,
+                    &viewCount,
+                    elements));
+
+            // Log the view config info for each view type for debugging purposes.
+            for (uint32_t e = 0; e < viewCount; e++) {
+                const XrViewConfigurationView *element = &elements[e];
+
+                ALOGV(
+                        "Viewport [%d]: Recommended Width=%d Height=%d SampleCount=%d",
+                        e,
+                        element->recommendedImageRectWidth,
+                        element->recommendedImageRectHeight,
+                        element->recommendedSwapchainSampleCount);
+
+                ALOGV(
+                        "Viewport [%d]: Max Width=%d Height=%d SampleCount=%d",
+                        e,
+                        element->maxImageRectWidth,
+                        element->maxImageRectHeight,
+                        element->maxSwapchainSampleCount);
+            }
+
+            // Cache the view config properties for the selected config type.
+            if (viewportConfigType == supportedViewConfigType) {
+                assert(viewCount == ovrMaxNumEyes);
+                for (uint32_t e = 0; e < viewCount; e++) {
+                    appState.ViewConfigurationView[e] = elements[e];
                 }
             }
 
-            ovrApp_HandleXrEvents(&appState);
+            free(elements);
+        } else {
+            ALOGE("Empty viewport configuration type: %d", viewCount);
+        }
+    }
 
-            if (appState.SessionActive == false) {
-                continue;
+    free(viewportConfigurationTypes);
+
+    // Get the viewport configuration info for the chosen viewport configuration type.
+    appState.ViewportConfig.type = XR_TYPE_VIEW_CONFIGURATION_PROPERTIES;
+
+    OXR(xrGetViewConfigurationProperties(
+            appState.Instance, appState.SystemId, supportedViewConfigType,
+            &appState.ViewportConfig));
+
+    // Enumerate the supported color space options for the system.
+    {
+        PFN_xrEnumerateColorSpacesFB pfnxrEnumerateColorSpacesFB = NULL;
+        OXR(xrGetInstanceProcAddr(
+                appState.Instance,
+                "xrEnumerateColorSpacesFB",
+                (PFN_xrVoidFunction *) (&pfnxrEnumerateColorSpacesFB)));
+
+        uint32_t colorSpaceCountOutput = 0;
+        OXR(pfnxrEnumerateColorSpacesFB(appState.Session, 0, &colorSpaceCountOutput, NULL));
+
+        XrColorSpaceFB *colorSpaces =
+                (XrColorSpaceFB *) malloc(colorSpaceCountOutput * sizeof(XrColorSpaceFB));
+
+        OXR(pfnxrEnumerateColorSpacesFB(
+                appState.Session, colorSpaceCountOutput, &colorSpaceCountOutput, colorSpaces));
+        ALOGV("Supported ColorSpaces:");
+
+        for (uint32_t i = 0; i < colorSpaceCountOutput; i++) {
+            ALOGV("%d:%d", i, colorSpaces[i]);
+        }
+
+        const XrColorSpaceFB requestColorSpace = XR_COLOR_SPACE_REC2020_FB;
+
+        PFN_xrSetColorSpaceFB pfnxrSetColorSpaceFB = NULL;
+        OXR(xrGetInstanceProcAddr(
+                appState.Instance, "xrSetColorSpaceFB",
+                (PFN_xrVoidFunction *) (&pfnxrSetColorSpaceFB)));
+
+        OXR(pfnxrSetColorSpaceFB(appState.Session, requestColorSpace));
+
+        free(colorSpaces);
+    }
+
+    // Get the supported display refresh rates for the system.
+    {
+        PFN_xrEnumerateDisplayRefreshRatesFB pfnxrEnumerateDisplayRefreshRatesFB = NULL;
+        OXR(xrGetInstanceProcAddr(
+                appState.Instance,
+                "xrEnumerateDisplayRefreshRatesFB",
+                (PFN_xrVoidFunction *) (&pfnxrEnumerateDisplayRefreshRatesFB)));
+
+        OXR(pfnxrEnumerateDisplayRefreshRatesFB(
+                appState.Session, 0, &appState.NumSupportedDisplayRefreshRates, NULL));
+
+        appState.SupportedDisplayRefreshRates =
+                (float *) malloc(appState.NumSupportedDisplayRefreshRates * sizeof(float));
+        OXR(pfnxrEnumerateDisplayRefreshRatesFB(
+                appState.Session,
+                appState.NumSupportedDisplayRefreshRates,
+                &appState.NumSupportedDisplayRefreshRates,
+                appState.SupportedDisplayRefreshRates));
+        ALOGV("Supported Refresh Rates:");
+        for (uint32_t i = 0; i < appState.NumSupportedDisplayRefreshRates; i++) {
+            ALOGV("%d:%f", i, appState.SupportedDisplayRefreshRates[i]);
+        }
+
+        OXR(xrGetInstanceProcAddr(
+                appState.Instance,
+                "xrGetDisplayRefreshRateFB",
+                (PFN_xrVoidFunction *) (&appState.pfnGetDisplayRefreshRate)));
+
+        float currentDisplayRefreshRate = 0.0f;
+        OXR(appState.pfnGetDisplayRefreshRate(appState.Session, &currentDisplayRefreshRate));
+        ALOGV("Current System Display Refresh Rate: %f", currentDisplayRefreshRate);
+
+        OXR(xrGetInstanceProcAddr(
+                appState.Instance,
+                "xrRequestDisplayRefreshRateFB",
+                (PFN_xrVoidFunction *) (&appState.pfnRequestDisplayRefreshRate)));
+
+        // Test requesting the system default.
+        OXR(appState.pfnRequestDisplayRefreshRate(appState.Session, 0.0f));
+        ALOGV("Requesting system default display refresh rate");
+    }
+
+    bool stageSupported = false;
+
+    uint32_t numOutputSpaces = 0;
+    OXR(xrEnumerateReferenceSpaces(appState.Session, 0, &numOutputSpaces, NULL));
+
+    XrReferenceSpaceType *referenceSpaces =
+            (XrReferenceSpaceType *) malloc(numOutputSpaces * sizeof(XrReferenceSpaceType));
+
+    OXR(xrEnumerateReferenceSpaces(
+            appState.Session, numOutputSpaces, &numOutputSpaces, referenceSpaces));
+
+    for (uint32_t i = 0; i < numOutputSpaces; i++) {
+        if (referenceSpaces[i] == XR_REFERENCE_SPACE_TYPE_STAGE) {
+            stageSupported = true;
+            break;
+        }
+    }
+
+    free(referenceSpaces);
+
+    // Create a space to the first path
+    XrReferenceSpaceCreateInfo spaceCreateInfo = {XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+    spaceCreateInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
+    spaceCreateInfo.poseInReferenceSpace.orientation.w = 1.0f;
+    OXR(xrCreateReferenceSpace(appState.Session, &spaceCreateInfo, &appState.HeadSpace));
+
+    spaceCreateInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+    OXR(xrCreateReferenceSpace(appState.Session, &spaceCreateInfo, &appState.LocalSpace));
+
+    // Create a default stage space to use if SPACE_TYPE_STAGE is not
+    // supported, or calls to xrGetReferenceSpaceBoundsRect fail.
+    {
+        spaceCreateInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+        spaceCreateInfo.poseInReferenceSpace.position.y = -1.6750f;
+        OXR(xrCreateReferenceSpace(appState.Session, &spaceCreateInfo,
+                                   &appState.FakeStageSpace));
+        ALOGV("Created fake stage space from local space with offset");
+        appState.CurrentSpace = appState.FakeStageSpace;
+    }
+
+    if (stageSupported) {
+        spaceCreateInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_STAGE;
+        spaceCreateInfo.poseInReferenceSpace.position.y = 0.0f;
+        OXR(xrCreateReferenceSpace(appState.Session, &spaceCreateInfo, &appState.StageSpace));
+        ALOGV("Created stage space");
+        appState.CurrentSpace = appState.StageSpace;
+    }
+
+    XrView *projections = (XrView *) (malloc(ovrMaxNumEyes * sizeof(XrView)));
+    for (int eye = 0; eye < ovrMaxNumEyes; eye++) {
+        memset(&projections[eye], 0, sizeof(XrView));
+        projections[eye].type = XR_TYPE_VIEW;
+    }
+
+    // Actions
+    XrActionSet runningActionSet =
+            CreateActionSet(1, "running_action_set", "Action Set used on main loop");
+    XrAction toggleAction =
+            CreateAction(runningActionSet, XR_ACTION_TYPE_BOOLEAN_INPUT, "toggle", "Toggle", 0,
+                         NULL);
+    XrAction moveOnXAction = CreateAction(
+            runningActionSet, XR_ACTION_TYPE_FLOAT_INPUT, "move_on_x", "Move on X", 0, NULL);
+    XrAction moveOnYAction = CreateAction(
+            runningActionSet, XR_ACTION_TYPE_FLOAT_INPUT, "move_on_y", "Move on Y", 0, NULL);
+    XrAction moveOnJoystickAction = CreateAction(
+            runningActionSet, XR_ACTION_TYPE_VECTOR2F_INPUT, "move_on_joy", "Move on Joy", 0,
+            NULL);
+    XrAction thumbstickClickAction = CreateAction(
+            runningActionSet,
+            XR_ACTION_TYPE_BOOLEAN_INPUT,
+            "thumbstick_click",
+            "Thumbstick Click",
+            0,
+            NULL);
+
+    XrAction vibrateLeftToggle = CreateAction(
+            runningActionSet,
+            XR_ACTION_TYPE_BOOLEAN_INPUT,
+            "vibrate_left",
+            "Vibrate Left Controller",
+            0,
+            NULL);
+    XrAction vibrateRightToggle = CreateAction(
+            runningActionSet,
+            XR_ACTION_TYPE_BOOLEAN_INPUT,
+            "vibrate_right",
+            "Vibrate Right Controller",
+            0,
+            NULL);
+    XrAction vibrateLeftFeedback = CreateAction(
+            runningActionSet,
+            XR_ACTION_TYPE_VIBRATION_OUTPUT,
+            "vibrate_left_feedback",
+            "Vibrate Left Controller Feedback",
+            0,
+            NULL);
+    XrAction vibrateRightFeedback = CreateAction(
+            runningActionSet,
+            XR_ACTION_TYPE_VIBRATION_OUTPUT,
+            "vibrate_right_feedback",
+            "Vibrate Right Controller Feedback",
+            0,
+            NULL);
+
+    XrPath leftHandPath;
+    OXR(xrStringToPath(appState.Instance, "/user/hand/left", &leftHandPath));
+    XrPath rightHandPath;
+    OXR(xrStringToPath(appState.Instance, "/user/hand/right", &rightHandPath));
+    XrPath handSubactionPaths[2] = {leftHandPath, rightHandPath};
+
+    XrAction aimPoseAction = CreateAction(
+            runningActionSet, XR_ACTION_TYPE_POSE_INPUT, "aim_pose", NULL, 2,
+            handSubactionPaths);
+    XrAction gripPoseAction = CreateAction(
+            runningActionSet, XR_ACTION_TYPE_POSE_INPUT, "grip_pose", NULL, 2,
+            handSubactionPaths);
+
+    XrPath interactionProfilePath = XR_NULL_PATH;
+    XrPath interactionProfilePathTouch = XR_NULL_PATH;
+    XrPath interactionProfilePathKHRSimple = XR_NULL_PATH;
+
+    OXR(xrStringToPath(
+            appState.Instance,
+            "/interaction_profiles/oculus/touch_controller",
+            &interactionProfilePathTouch));
+    OXR(xrStringToPath(
+            appState.Instance,
+            "/interaction_profiles/khr/simple_controller",
+            &interactionProfilePathKHRSimple));
+
+    // Toggle this to force simple as a first choice, otherwise use it as a last resort
+    bool useSimpleProfile = false; /// true;
+    if (useSimpleProfile) {
+        ALOGV("xrSuggestInteractionProfileBindings found bindings for Khronos SIMPLE controller");
+        interactionProfilePath = interactionProfilePathKHRSimple;
+    } else {
+        // Query Set
+        XrActionSet queryActionSet =
+                CreateActionSet(1, "query_action_set", "Action Set used to query device caps");
+        XrAction dummyAction = CreateAction(
+                queryActionSet, XR_ACTION_TYPE_BOOLEAN_INPUT, "dummy_action", "Dummy Action", 0,
+                NULL);
+
+        // Map bindings
+        XrActionSuggestedBinding bindings[1];
+        int currBinding = 0;
+        bindings[currBinding++] =
+                ActionSuggestedBinding(dummyAction, "/user/hand/right/input/system/click");
+
+        XrInteractionProfileSuggestedBinding suggestedBindings = {
+                XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+        suggestedBindings.suggestedBindings = bindings;
+        suggestedBindings.countSuggestedBindings = currBinding;
+
+        // Try all
+        suggestedBindings.interactionProfile = interactionProfilePathTouch;
+        XrResult suggestTouchResult =
+                xrSuggestInteractionProfileBindings(appState.Instance, &suggestedBindings);
+        OXR(suggestTouchResult);
+
+        if (XR_SUCCESS == suggestTouchResult) {
+            ALOGV("xrSuggestInteractionProfileBindings found bindings for QUEST controller");
+            interactionProfilePath = interactionProfilePathTouch;
+        }
+
+        if (interactionProfilePath == XR_NULL_PATH) {
+            // Simple as a fallback
+            bindings[0] =
+                    ActionSuggestedBinding(dummyAction, "/user/hand/right/input/select/click");
+            suggestedBindings.interactionProfile = interactionProfilePathKHRSimple;
+            XrResult suggestKHRSimpleResult =
+                    xrSuggestInteractionProfileBindings(appState.Instance, &suggestedBindings);
+            OXR(suggestKHRSimpleResult);
+            if (XR_SUCCESS == suggestKHRSimpleResult) {
+                ALOGV(
+                        "xrSuggestInteractionProfileBindings found bindings for Khronos SIMPLE controller");
+                interactionProfilePath = interactionProfilePathKHRSimple;
+            } else {
+                ALOGE("xrSuggestInteractionProfileBindings did NOT find any bindings.");
+                assert(false);
+            }
+        }
+    }
+
+    // Action creation
+    {
+        // Map bindings
+
+        XrActionSuggestedBinding bindings[22]; // large enough for all profiles
+        int currBinding = 0;
+
+        {
+            if (interactionProfilePath == interactionProfilePathTouch) {
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(toggleAction, "/user/hand/left/input/trigger");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(toggleAction, "/user/hand/right/input/trigger");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(toggleAction, "/user/hand/left/input/x/click");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(toggleAction, "/user/hand/right/input/a/click");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(moveOnXAction,
+                                               "/user/hand/left/input/squeeze/value");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(moveOnXAction,
+                                               "/user/hand/right/input/squeeze/value");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(moveOnYAction,
+                                               "/user/hand/left/input/trigger/value");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(moveOnYAction,
+                                               "/user/hand/right/input/trigger/value");
+                bindings[currBinding++] = ActionSuggestedBinding(
+                        moveOnJoystickAction, "/user/hand/left/input/thumbstick");
+                bindings[currBinding++] = ActionSuggestedBinding(
+                        moveOnJoystickAction, "/user/hand/right/input/thumbstick");
+                bindings[currBinding++] = ActionSuggestedBinding(
+                        thumbstickClickAction, "/user/hand/left/input/thumbstick/click");
+                bindings[currBinding++] = ActionSuggestedBinding(
+                        thumbstickClickAction, "/user/hand/right/input/thumbstick/click");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(vibrateLeftToggle,
+                                               "/user/hand/left/input/y/click");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(vibrateRightToggle,
+                                               "/user/hand/right/input/b/click");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(vibrateLeftFeedback,
+                                               "/user/hand/left/output/haptic");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(vibrateRightFeedback,
+                                               "/user/hand/right/output/haptic");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(aimPoseAction, "/user/hand/left/input/aim/pose");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(aimPoseAction,
+                                               "/user/hand/right/input/aim/pose");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(gripPoseAction,
+                                               "/user/hand/left/input/grip/pose");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(gripPoseAction,
+                                               "/user/hand/right/input/grip/pose");
             }
 
-            if (leftControllerAimSpace == XR_NULL_HANDLE) {
-                leftControllerAimSpace = CreateActionSpace(aimPoseAction, leftHandPath);
+            if (interactionProfilePath == interactionProfilePathKHRSimple) {
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(toggleAction,
+                                               "/user/hand/left/input/select/click");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(toggleAction,
+                                               "/user/hand/right/input/select/click");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(vibrateLeftToggle,
+                                               "/user/hand/left/input/menu/click");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(vibrateRightToggle,
+                                               "/user/hand/right/input/menu/click");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(vibrateLeftFeedback,
+                                               "/user/hand/left/output/haptic");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(vibrateRightFeedback,
+                                               "/user/hand/right/output/haptic");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(aimPoseAction, "/user/hand/left/input/aim/pose");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(aimPoseAction,
+                                               "/user/hand/right/input/aim/pose");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(gripPoseAction,
+                                               "/user/hand/left/input/grip/pose");
+                bindings[currBinding++] =
+                        ActionSuggestedBinding(gripPoseAction,
+                                               "/user/hand/right/input/grip/pose");
             }
-            if (rightControllerAimSpace == XR_NULL_HANDLE) {
-                rightControllerAimSpace = CreateActionSpace(aimPoseAction, rightHandPath);
-            }
-            if (leftControllerGripSpace == XR_NULL_HANDLE) {
-                leftControllerGripSpace = CreateActionSpace(gripPoseAction, leftHandPath);
-            }
-            if (rightControllerGripSpace == XR_NULL_HANDLE) {
-                rightControllerGripSpace = CreateActionSpace(gripPoseAction, rightHandPath);
-            }
+        }
 
-            // Create the scene if not yet created.
-            // The scene is created here to be able to show a loading icon.
-            if (!ovrScene_IsCreated(&appState.Scene)) {
-                ovrScene_Create(
-                        app->activity->assetManager, appState.Instance, appState.Session,
-                        &appState.Scene);
-            }
+        XrInteractionProfileSuggestedBinding suggestedBindings = {
+                XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+        suggestedBindings.interactionProfile = interactionProfilePath;
+        suggestedBindings.suggestedBindings = bindings;
+        suggestedBindings.countSuggestedBindings = currBinding;
+        OXR(xrSuggestInteractionProfileBindings(appState.Instance, &suggestedBindings));
 
-            if (stageBoundsDirty) {
-                UpdateStageBounds(&appState);
-                stageBoundsDirty = false;
-            }
+        // Attach to session
+        XrSessionActionSetsAttachInfo attachInfo = {XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
+        attachInfo.countActionSets = 1;
+        attachInfo.actionSets = &runningActionSet;
+        OXR(xrAttachSessionActionSets(appState.Session, &attachInfo));
 
-            // NOTE: OpenXR does not use the concept of frame indices. Instead,
-            // XrWaitFrame returns the predicted display time.
-            XrFrameWaitInfo waitFrameInfo = {XR_TYPE_FRAME_WAIT_INFO};
-            XrFrameState frameState = {XR_TYPE_FRAME_STATE};
+        // Enumerate actions
+        XrPath actionPathsBuffer[16];
+        char stringBuffer[256];
+        XrAction actionsToEnumerate[] = {
+                toggleAction,
+                moveOnXAction,
+                moveOnYAction,
+                moveOnJoystickAction,
+                thumbstickClickAction,
+                vibrateLeftToggle,
+                vibrateRightToggle,
+                vibrateLeftFeedback,
+                vibrateRightFeedback,
+                aimPoseAction,
+                gripPoseAction,
+        };
+        for (size_t i = 0;
+             i < sizeof(actionsToEnumerate) / sizeof(actionsToEnumerate[0]); ++i) {
+            XrBoundSourcesForActionEnumerateInfo enumerateInfo = {
+                    XR_TYPE_BOUND_SOURCES_FOR_ACTION_ENUMERATE_INFO};
+            enumerateInfo.action = actionsToEnumerate[i];
 
-            OXR(xrWaitFrame(appState.Session, &waitFrameInfo, &frameState));
+            // Get Count
+            uint32_t countOutput = 0;
+            OXR(xrEnumerateBoundSourcesForAction(
+                    appState.Session, &enumerateInfo, 0 /* request size */, &countOutput,
+                    NULL));
+            ALOGV(
+                    "xrEnumerateBoundSourcesForAction action=%lld count=%u",
+                    (long long) enumerateInfo.action,
+                    countOutput);
 
-            // Get the HMD pose, predicted for the middle of the time period during which
-            // the new eye images will be displayed. The number of frames predicted ahead
-            // depends on the pipeline depth of the engine and the synthesis rate.
-            // The better the prediction, the less black will be pulled in at the edges.
-            XrFrameBeginInfo beginFrameDesc = {XR_TYPE_FRAME_BEGIN_INFO};
-            OXR(xrBeginFrame(appState.Session, &beginFrameDesc));
+            if (countOutput < 16) {
+                OXR(xrEnumerateBoundSourcesForAction(
+                        appState.Session, &enumerateInfo, 16, &countOutput, actionPathsBuffer));
+                for (uint32_t a = 0; a < countOutput; ++a) {
+                    XrInputSourceLocalizedNameGetInfo nameGetInfo = {
+                            XR_TYPE_INPUT_SOURCE_LOCALIZED_NAME_GET_INFO};
+                    nameGetInfo.sourcePath = actionPathsBuffer[a];
+                    nameGetInfo.whichComponents = XR_INPUT_SOURCE_LOCALIZED_NAME_USER_PATH_BIT |
+                                                  XR_INPUT_SOURCE_LOCALIZED_NAME_INTERACTION_PROFILE_BIT |
+                                                  XR_INPUT_SOURCE_LOCALIZED_NAME_COMPONENT_BIT;
 
-            XrSpaceLocation loc = {XR_TYPE_SPACE_LOCATION};
-            OXR(xrLocateSpace(
-                    appState.HeadSpace, appState.CurrentSpace, frameState.predictedDisplayTime,
-                    &loc));
-            XrPosef xfStageFromHead = loc.pose;
-            if ((loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) &&
-                (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
-                static int logThrottle = 0;
-                if (++logThrottle % 30 == 0) {
-                    ALOGD("HEAD_TRACK -> Pos: [%.3f, %.3f, %.3f] | Quat: [%.3f, %.3f, %.3f, %.3f]",
-                          xfStageFromHead.position.x,
-                          xfStageFromHead.position.y,
-                          xfStageFromHead.position.z,
-                          xfStageFromHead.orientation.x,
-                          xfStageFromHead.orientation.y,
-                          xfStageFromHead.orientation.z,
-                          xfStageFromHead.orientation.w);
+                    uint32_t stringCount = 0u;
+                    OXR(xrGetInputSourceLocalizedName(
+                            appState.Session, &nameGetInfo, 0, &stringCount, NULL));
+                    if (stringCount < 256) {
+                        OXR(xrGetInputSourceLocalizedName(
+                                appState.Session, &nameGetInfo, 256, &stringCount,
+                                stringBuffer));
+                        char pathStr[256];
+                        uint32_t strLen = 0;
+                        OXR(xrPathToString(
+                                appState.Instance,
+                                actionPathsBuffer[a],
+                                (uint32_t) sizeof(pathStr),
+                                &strLen,
+                                pathStr));
+                        ALOGV(
+                                "  -> path = %lld `%s` -> `%s`",
+                                (long long) actionPathsBuffer[a],
+                                pathStr,
+                                stringBuffer);
+                    }
                 }
             }
-            OXR(xrLocateSpace(
-                    appState.HeadSpace, appState.LocalSpace, frameState.predictedDisplayTime,
-                    &loc));
+        }
+    }
 
-            XrViewLocateInfo projectionInfo = {XR_TYPE_VIEW_LOCATE_INFO};
-            projectionInfo.viewConfigurationType = appState.ViewportConfig.viewConfigurationType;
-            projectionInfo.displayTime = frameState.predictedDisplayTime;
-            projectionInfo.space = appState.HeadSpace;
+    XrSpace leftControllerAimSpace = XR_NULL_HANDLE;
+    XrSpace rightControllerAimSpace = XR_NULL_HANDLE;
+    XrSpace leftControllerGripSpace = XR_NULL_HANDLE;
+    XrSpace rightControllerGripSpace = XR_NULL_HANDLE;
 
-            XrViewState viewState = {XR_TYPE_VIEW_STATE};
+    ovrRenderer_Create(
+            appState.Session,
+            &appState.Renderer,
+            appState.ViewConfigurationView[0].recommendedImageRectWidth,
+            appState.ViewConfigurationView[0].recommendedImageRectHeight);
 
-            uint32_t projectionCapacityInput = ovrMaxNumEyes;
-            uint32_t projectionCountOutput = projectionCapacityInput;
+    ovrRenderer_SetFoveation(
+            &appState.Instance,
+            &appState.Session,
+            &appState.Renderer,
+            XR_FOVEATION_LEVEL_HIGH_FB,
+            0,
+            XR_FOVEATION_DYNAMIC_DISABLED_FB);
 
-            OXR(xrLocateViews(
-                    appState.Session,
-                    &projectionInfo,
-                    &viewState,
-                    projectionCapacityInput,
-                    &projectionCountOutput,
-                    projections));
-            //
+    app->userData = &appState;
+    app->onAppCmd = app_handle_cmd;
 
-            ovrSceneMatrices sceneMatrices;
-            XrPosef viewTransform[2];
+    bool stageBoundsDirty = true;
+
+    // App-specific input
+    float appQuadPositionX = 0.0f;
+    float appQuadPositionY = 0.0f;
+    float appCylPositionX = 0.0f;
+    float appCylPositionY = 0.0f;
+
+    while (app->destroyRequested == 0) {
+        // Read all pending events.
+        for (;;) {
+            int events;
+            struct android_poll_source *source;
+            // If the timeout is zero, returns immediately without blocking.
+            // If the timeout is negative, waits indefinitely until an event appears.
+            const int timeoutMilliseconds =
+                    (appState.Resumed == false && appState.SessionActive == false &&
+                     app->destroyRequested == 0)
+                    ? -1
+                    : 0;
+            if (ALooper_pollAll(timeoutMilliseconds, NULL, &events, (void **) &source) < 0) {
+                break;
+            }
+
+            // Process this event.
+            if (source != NULL) {
+                source->process(app, source);
+            }
+        }
+
+        ovrApp_HandleXrEvents(&appState);
+
+        if (appState.SessionActive == false) {
+            continue;
+        }
+
+        if (leftControllerAimSpace == XR_NULL_HANDLE) {
+            leftControllerAimSpace = CreateActionSpace(aimPoseAction, leftHandPath);
+        }
+        if (rightControllerAimSpace == XR_NULL_HANDLE) {
+            rightControllerAimSpace = CreateActionSpace(aimPoseAction, rightHandPath);
+        }
+        if (leftControllerGripSpace == XR_NULL_HANDLE) {
+            leftControllerGripSpace = CreateActionSpace(gripPoseAction, leftHandPath);
+        }
+        if (rightControllerGripSpace == XR_NULL_HANDLE) {
+            rightControllerGripSpace = CreateActionSpace(gripPoseAction, rightHandPath);
+        }
+
+        // Create the scene if not yet created.
+        // The scene is created here to be able to show a loading icon.
+        if (!ovrScene_IsCreated(&appState.Scene)) {
+            ovrScene_Create(
+                    app->activity->assetManager, appState.Instance, appState.Session,
+                    &appState.Scene);
+        }
+
+        if (stageBoundsDirty) {
+            UpdateStageBounds(&appState);
+            stageBoundsDirty = false;
+        }
+
+        // NOTE: OpenXR does not use the concept of frame indices. Instead,
+        // XrWaitFrame returns the predicted display time.
+        XrFrameWaitInfo waitFrameInfo = {XR_TYPE_FRAME_WAIT_INFO};
+        XrFrameState frameState = {XR_TYPE_FRAME_STATE};
+
+        OXR(xrWaitFrame(appState.Session, &waitFrameInfo, &frameState));
+
+        // Get the HMD pose, predicted for the middle of the time period during which
+        // the new eye images will be displayed. The number of frames predicted ahead
+        // depends on the pipeline depth of the engine and the synthesis rate.
+        // The better the prediction, the less black will be pulled in at the edges.
+        XrFrameBeginInfo beginFrameDesc = {XR_TYPE_FRAME_BEGIN_INFO};
+        OXR(xrBeginFrame(appState.Session, &beginFrameDesc));
+
+        XrSpaceLocation loc = {XR_TYPE_SPACE_LOCATION};
+        OXR(xrLocateSpace(
+                appState.HeadSpace, appState.CurrentSpace, frameState.predictedDisplayTime,
+                &loc));
+        XrPosef xfStageFromHead = loc.pose;
+        if ((loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) &&
+            (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
+            static int logThrottle = 0;
+            if (++logThrottle % 30 == 0) {
+                ALOGD("HEAD_TRACK -> Pos: [%.3f, %.3f, %.3f] | Quat: [%.3f, %.3f, %.3f, %.3f]",
+                      xfStageFromHead.position.x,
+                      xfStageFromHead.position.y,
+                      xfStageFromHead.position.z,
+                      xfStageFromHead.orientation.x,
+                      xfStageFromHead.orientation.y,
+                      xfStageFromHead.orientation.z,
+                      xfStageFromHead.orientation.w);
+            }
+        }
+        OXR(xrLocateSpace(
+                appState.HeadSpace, appState.LocalSpace, frameState.predictedDisplayTime,
+                &loc));
+
+        XrViewLocateInfo projectionInfo = {XR_TYPE_VIEW_LOCATE_INFO};
+        projectionInfo.viewConfigurationType = appState.ViewportConfig.viewConfigurationType;
+        projectionInfo.displayTime = frameState.predictedDisplayTime;
+        projectionInfo.space = appState.HeadSpace;
+
+        XrViewState viewState = {XR_TYPE_VIEW_STATE};
+
+        uint32_t projectionCapacityInput = ovrMaxNumEyes;
+        uint32_t projectionCountOutput = projectionCapacityInput;
+
+        OXR(xrLocateViews(
+                appState.Session,
+                &projectionInfo,
+                &viewState,
+                projectionCapacityInput,
+                &projectionCountOutput,
+                projections));
+        //
+
+        ovrSceneMatrices sceneMatrices;
+        XrPosef viewTransform[2];
+
+        for (int eye = 0; eye < ovrMaxNumEyes; eye++) {
+            XrPosef xfHeadFromEye = projections[eye].pose;
+            XrPosef xfStageFromEye;
+            XrPosef_Multiply(&xfStageFromEye, &xfStageFromHead, &xfHeadFromEye);
+            XrPosef_Invert(&viewTransform[eye], &xfStageFromEye);
+
+            XrMatrix4x4f_CreateFromRigidTransform(&sceneMatrices.ViewMatrix[eye],
+                                                  &viewTransform[eye]);
+
+            const XrFovf fov = projections[eye].fov;
+            XrMatrix4x4f_CreateProjectionFov(
+                    &sceneMatrices.ProjectionMatrix[eye], GRAPHICS_OPENGL_ES, fov, 0.1f, 0.0f);
+        }
+
+        // update input information
+        XrAction controller[] = {aimPoseAction, gripPoseAction, aimPoseAction, gripPoseAction};
+        XrPath subactionPath[] = {leftHandPath, leftHandPath, rightHandPath, rightHandPath};
+        XrSpace controllerSpace[] = {
+                leftControllerAimSpace,
+                leftControllerGripSpace,
+                rightControllerAimSpace,
+                rightControllerGripSpace,
+        };
+        for (int i = 0; i < 4; i++) {
+            if (ActionPoseIsActive(controller[i], subactionPath[i])) {
+                LocVel lv = GetSpaceLocVel(controllerSpace[i], frameState.predictedDisplayTime);
+                appState.Scene.TrackedController[i].Active =
+                        (lv.loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0;
+                appState.Scene.TrackedController[i].Pose = lv.loc.pose;
+                for (int j = 0; j < 3; j++) {
+                    float dt = 0.01f; // use 0.2f for for testing velocity vectors
+                    (&appState.Scene.TrackedController[i].Pose.position.x)[j] +=
+                            (&lv.vel.linearVelocity.x)[j] * dt;
+                }
+            } else {
+                ovrTrackedController_Clear(&appState.Scene.TrackedController[i]);
+            }
+        }
+
+        // OpenXR input
+        {
+            // sync action data
+            XrActiveActionSet activeActionSet = {0};
+            activeActionSet.actionSet = runningActionSet;
+            activeActionSet.subactionPath = XR_NULL_PATH;
+
+            XrActionsSyncInfo syncInfo = {XR_TYPE_ACTIONS_SYNC_INFO};
+            syncInfo.countActiveActionSets = 1;
+            syncInfo.activeActionSets = &activeActionSet;
+            OXR(xrSyncActions(appState.Session, &syncInfo));
+
+            // query input action states
+            XrActionStateGetInfo getInfo = {XR_TYPE_ACTION_STATE_GET_INFO};
+            getInfo.subactionPath = XR_NULL_PATH;
+
+            XrActionStateBoolean toggleState = GetActionStateBoolean(toggleAction);
+            XrActionStateBoolean vibrateLeftState = GetActionStateBoolean(vibrateLeftToggle);
+            XrActionStateBoolean vibrateRightState = GetActionStateBoolean(vibrateRightToggle);
+            XrActionStateBoolean thumbstickClickState =
+                    GetActionStateBoolean(thumbstickClickAction);
+
+            // Update app logic based on input
+            if (toggleState.changedSinceLastSync) {
+                // Also stop haptics
+                XrHapticActionInfo hapticActionInfo = {XR_TYPE_HAPTIC_ACTION_INFO};
+                hapticActionInfo.action = vibrateLeftFeedback;
+                OXR(xrStopHapticFeedback(appState.Session, &hapticActionInfo));
+                hapticActionInfo.action = vibrateRightFeedback;
+                OXR(xrStopHapticFeedback(appState.Session, &hapticActionInfo));
+            }
+
+            if (thumbstickClickState.changedSinceLastSync &&
+                thumbstickClickState.currentState == XR_TRUE) {
+                float currentRefreshRate = 0.0f;
+                OXR(appState.pfnGetDisplayRefreshRate(appState.Session, &currentRefreshRate));
+                ALOGV("Current Display Refresh Rate: %f", currentRefreshRate);
+
+                const int requestedRateIndex = appState.RequestedDisplayRefreshRateIndex++ %
+                                               appState.NumSupportedDisplayRefreshRates;
+
+                const float requestRefreshRate =
+                        appState.SupportedDisplayRefreshRates[requestedRateIndex];
+                ALOGV("Requesting Display Refresh Rate: %f", requestRefreshRate);
+                OXR(appState.pfnRequestDisplayRefreshRate(appState.Session,
+                                                          requestRefreshRate));
+            }
+
+            // The KHR simple profile doesn't have these actions, so the getters will fail
+            // and flood the log with errors.
+            if (useSimpleProfile == false) {
+                XrActionStateFloat moveXState = GetActionStateFloat(moveOnXAction);
+                XrActionStateFloat moveYState = GetActionStateFloat(moveOnYAction);
+                if (moveXState.changedSinceLastSync) {
+                    appQuadPositionX = moveXState.currentState;
+                }
+                if (moveYState.changedSinceLastSync) {
+                    appQuadPositionY = moveYState.currentState;
+                }
+
+                XrActionStateVector2f moveJoystickState =
+                        GetActionStateVector2(moveOnJoystickAction);
+                if (moveJoystickState.changedSinceLastSync) {
+                    appCylPositionX = moveJoystickState.currentState.x;
+                    appCylPositionY = moveJoystickState.currentState.y;
+                }
+            }
+
+            // Haptics
+            // NOTE: using the values from the example in the spec
+            if (vibrateLeftState.changedSinceLastSync && vibrateLeftState.currentState) {
+                ALOGV("Firing Haptics on L ... ");
+                // fire haptics using output action
+                XrHapticVibration vibration = {XR_TYPE_HAPTIC_VIBRATION};
+                vibration.amplitude = 0.5;
+                vibration.duration = ToXrTime(0.5); // half a second
+                vibration.frequency = 3000;
+                XrHapticActionInfo hapticActionInfo = {XR_TYPE_HAPTIC_ACTION_INFO};
+                hapticActionInfo.action = vibrateLeftFeedback;
+                OXR(xrApplyHapticFeedback(
+                        appState.Session, &hapticActionInfo,
+                        (const XrHapticBaseHeader *) &vibration));
+            }
+            if (vibrateRightState.changedSinceLastSync && vibrateRightState.currentState) {
+                ALOGV("Firing Haptics on R ... ");
+                // fire haptics using output action
+                XrHapticVibration vibration = {XR_TYPE_HAPTIC_VIBRATION};
+                vibration.amplitude = 0.5;
+                vibration.duration = XR_MIN_HAPTIC_DURATION;
+                vibration.frequency = 3000;
+                XrHapticActionInfo hapticActionInfo = {XR_TYPE_HAPTIC_ACTION_INFO};
+                hapticActionInfo.action = vibrateRightFeedback;
+                OXR(xrApplyHapticFeedback(
+                        appState.Session, &hapticActionInfo,
+                        (const XrHapticBaseHeader *) &vibration));
+            }
+        }
+
+        // Set-up the compositor layers for this frame.
+        // NOTE: Multiple independent layers are allowed, but they need to be added
+        // in a depth consistent order.
+
+        XrCompositionLayerProjectionView projection_layer_elements[2] = {
+                {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
+                {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
+
+        appState.LayerCount = 0;
+        memset(appState.Layers, 0, sizeof(ovrCompositorLayer_Union) * ovrMaxLayerCount);
+        bool shouldRenderWorldLayer = false;
+        bool hasCubeMapBackground = appState.Scene.CubeMapSwapChain.Handle != XR_NULL_HANDLE;
+
+        if (shouldRenderWorldLayer) {
+            ovrRenderer_RenderFrame(&appState.Renderer, &appState.Scene, &sceneMatrices);
+
+            XrCompositionLayerProjection projection_layer = {
+                    XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+            projection_layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+            projection_layer.layerFlags |= XR_COMPOSITION_LAYER_CORRECT_CHROMATIC_ABERRATION_BIT;
+            projection_layer.space = appState.CurrentSpace;
+            projection_layer.viewCount = ovrMaxNumEyes;
+            projection_layer.views = projection_layer_elements;
 
             for (int eye = 0; eye < ovrMaxNumEyes; eye++) {
-                XrPosef xfHeadFromEye = projections[eye].pose;
-                XrPosef xfStageFromEye;
-                XrPosef_Multiply(&xfStageFromEye, &xfStageFromHead, &xfHeadFromEye);
-                XrPosef_Invert(&viewTransform[eye], &xfStageFromEye);
+                ovrFramebuffer *frameBuffer = &appState.Renderer.FrameBuffer[eye];
 
-                XrMatrix4x4f_CreateFromRigidTransform(&sceneMatrices.ViewMatrix[eye],
-                                                      &viewTransform[eye]);
+                memset(
+                        &projection_layer_elements[eye], 0,
+                        sizeof(XrCompositionLayerProjectionView));
+                projection_layer_elements[eye].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
 
-                const XrFovf fov = projections[eye].fov;
-                XrMatrix4x4f_CreateProjectionFov(
-                        &sceneMatrices.ProjectionMatrix[eye], GRAPHICS_OPENGL_ES, fov, 0.1f, 0.0f);
+                XrPosef_Invert(&projection_layer_elements[eye].pose, &viewTransform[eye]);
+                projection_layer_elements[eye].fov = projections[eye].fov;
+
+                memset(&projection_layer_elements[eye].subImage, 0,
+                       sizeof(XrSwapchainSubImage));
+                projection_layer_elements[eye].subImage.swapchain =
+                        frameBuffer->ColorSwapChain.Handle;
+                projection_layer_elements[eye].subImage.imageRect.offset.x = 0;
+                projection_layer_elements[eye].subImage.imageRect.offset.y = 0;
+                projection_layer_elements[eye].subImage.imageRect.extent.width =
+                        frameBuffer->ColorSwapChain.Width;
+                projection_layer_elements[eye].subImage.imageRect.extent.height =
+                        frameBuffer->ColorSwapChain.Height;
+                projection_layer_elements[eye].subImage.imageArrayIndex = 0;
             }
 
-            // update input information
-            XrAction controller[] = {aimPoseAction, gripPoseAction, aimPoseAction, gripPoseAction};
-            XrPath subactionPath[] = {leftHandPath, leftHandPath, rightHandPath, rightHandPath};
-            XrSpace controllerSpace[] = {
-                    leftControllerAimSpace,
-                    leftControllerGripSpace,
-                    rightControllerAimSpace,
-                    rightControllerGripSpace,
-            };
-            for (int i = 0; i < 4; i++) {
-                if (ActionPoseIsActive(controller[i], subactionPath[i])) {
-                    LocVel lv = GetSpaceLocVel(controllerSpace[i], frameState.predictedDisplayTime);
-                    appState.Scene.TrackedController[i].Active =
-                            (lv.loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0;
-                    appState.Scene.TrackedController[i].Pose = lv.loc.pose;
-                    for (int j = 0; j < 3; j++) {
-                        float dt = 0.01f; // use 0.2f for for testing velocity vectors
-                        (&appState.Scene.TrackedController[i].Pose.position.x)[j] +=
-                                (&lv.vel.linearVelocity.x)[j] * dt;
-                    }
-                } else {
-                    ovrTrackedController_Clear(&appState.Scene.TrackedController[i]);
-                }
-            }
-
-            // OpenXR input
-            {
-                // sync action data
-                XrActiveActionSet activeActionSet = {0};
-                activeActionSet.actionSet = runningActionSet;
-                activeActionSet.subactionPath = XR_NULL_PATH;
-
-                XrActionsSyncInfo syncInfo = {XR_TYPE_ACTIONS_SYNC_INFO};
-                syncInfo.countActiveActionSets = 1;
-                syncInfo.activeActionSets = &activeActionSet;
-                OXR(xrSyncActions(appState.Session, &syncInfo));
-
-                // query input action states
-                XrActionStateGetInfo getInfo = {XR_TYPE_ACTION_STATE_GET_INFO};
-                getInfo.subactionPath = XR_NULL_PATH;
-
-                XrActionStateBoolean toggleState = GetActionStateBoolean(toggleAction);
-                XrActionStateBoolean vibrateLeftState = GetActionStateBoolean(vibrateLeftToggle);
-                XrActionStateBoolean vibrateRightState = GetActionStateBoolean(vibrateRightToggle);
-                XrActionStateBoolean thumbstickClickState =
-                        GetActionStateBoolean(thumbstickClickAction);
-
-                // Update app logic based on input
-                if (toggleState.changedSinceLastSync) {
-                    // Also stop haptics
-                    XrHapticActionInfo hapticActionInfo = {XR_TYPE_HAPTIC_ACTION_INFO};
-                    hapticActionInfo.action = vibrateLeftFeedback;
-                    OXR(xrStopHapticFeedback(appState.Session, &hapticActionInfo));
-                    hapticActionInfo.action = vibrateRightFeedback;
-                    OXR(xrStopHapticFeedback(appState.Session, &hapticActionInfo));
-                }
-
-                if (thumbstickClickState.changedSinceLastSync &&
-                    thumbstickClickState.currentState == XR_TRUE) {
-                    float currentRefreshRate = 0.0f;
-                    OXR(appState.pfnGetDisplayRefreshRate(appState.Session, &currentRefreshRate));
-                    ALOGV("Current Display Refresh Rate: %f", currentRefreshRate);
-
-                    const int requestedRateIndex = appState.RequestedDisplayRefreshRateIndex++ %
-                                                   appState.NumSupportedDisplayRefreshRates;
-
-                    const float requestRefreshRate =
-                            appState.SupportedDisplayRefreshRates[requestedRateIndex];
-                    ALOGV("Requesting Display Refresh Rate: %f", requestRefreshRate);
-                    OXR(appState.pfnRequestDisplayRefreshRate(appState.Session,
-                                                              requestRefreshRate));
-                }
-
-                // The KHR simple profile doesn't have these actions, so the getters will fail
-                // and flood the log with errors.
-                if (useSimpleProfile == false) {
-                    XrActionStateFloat moveXState = GetActionStateFloat(moveOnXAction);
-                    XrActionStateFloat moveYState = GetActionStateFloat(moveOnYAction);
-                    if (moveXState.changedSinceLastSync) {
-                        appQuadPositionX = moveXState.currentState;
-                    }
-                    if (moveYState.changedSinceLastSync) {
-                        appQuadPositionY = moveYState.currentState;
-                    }
-
-                    XrActionStateVector2f moveJoystickState =
-                            GetActionStateVector2(moveOnJoystickAction);
-                    if (moveJoystickState.changedSinceLastSync) {
-                        appCylPositionX = moveJoystickState.currentState.x;
-                        appCylPositionY = moveJoystickState.currentState.y;
-                    }
-                }
-
-                // Haptics
-                // NOTE: using the values from the example in the spec
-                if (vibrateLeftState.changedSinceLastSync && vibrateLeftState.currentState) {
-                    ALOGV("Firing Haptics on L ... ");
-                    // fire haptics using output action
-                    XrHapticVibration vibration = {XR_TYPE_HAPTIC_VIBRATION};
-                    vibration.amplitude = 0.5;
-                    vibration.duration = ToXrTime(0.5); // half a second
-                    vibration.frequency = 3000;
-                    XrHapticActionInfo hapticActionInfo = {XR_TYPE_HAPTIC_ACTION_INFO};
-                    hapticActionInfo.action = vibrateLeftFeedback;
-                    OXR(xrApplyHapticFeedback(
-                            appState.Session, &hapticActionInfo,
-                            (const XrHapticBaseHeader *) &vibration));
-                }
-                if (vibrateRightState.changedSinceLastSync && vibrateRightState.currentState) {
-                    ALOGV("Firing Haptics on R ... ");
-                    // fire haptics using output action
-                    XrHapticVibration vibration = {XR_TYPE_HAPTIC_VIBRATION};
-                    vibration.amplitude = 0.5;
-                    vibration.duration = XR_MIN_HAPTIC_DURATION;
-                    vibration.frequency = 3000;
-                    XrHapticActionInfo hapticActionInfo = {XR_TYPE_HAPTIC_ACTION_INFO};
-                    hapticActionInfo.action = vibrateRightFeedback;
-                    OXR(xrApplyHapticFeedback(
-                            appState.Session, &hapticActionInfo,
-                            (const XrHapticBaseHeader *) &vibration));
-                }
-            }
-
-            // Set-up the compositor layers for this frame.
-            // NOTE: Multiple independent layers are allowed, but they need to be added
-            // in a depth consistent order.
-
-            XrCompositionLayerProjectionView projection_layer_elements[2] = {
-                    {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
-                    {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
-
-            appState.LayerCount = 0;
-            memset(appState.Layers, 0, sizeof(ovrCompositorLayer_Union) * ovrMaxLayerCount);
-            bool shouldRenderWorldLayer = false;
-            bool hasCubeMapBackground = appState.Scene.CubeMapSwapChain.Handle != XR_NULL_HANDLE;
-
-            // Add a background Layer
-//        if (appState.Scene.BackGroundType == BACKGROUND_CUBEMAP &&
-//            hasCubeMapBackground /* data loaded from sdcard */) {
-//            XrCompositionLayerCubeKHR cube_layer = {XR_TYPE_COMPOSITION_LAYER_CUBE_KHR};
-//            cube_layer.layerFlags = 0;
-//            cube_layer.space = appState.CurrentSpace;
-//            cube_layer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-//            cube_layer.swapchain = appState.Scene.CubeMapSwapChain.Handle;
-//            XrQuaternionf_CreateIdentity(&cube_layer.orientation);
-//
-//            appState.Layers[appState.LayerCount++].Cube = cube_layer;
-//            shouldRenderWorldLayer = false;
-//        } else if (appState.Scene.BackGroundType == BACKGROUND_EQUIRECT) {
-//            XrCompositionLayerEquirect2KHR equirect_layer = {XR_TYPE_COMPOSITION_LAYER_EQUIRECT2_KHR};
-//            equirect_layer.layerFlags = 0;
-//            equirect_layer.space = appState.CurrentSpace;
-//            equirect_layer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-//            memset(&equirect_layer.subImage, 0, sizeof(XrSwapchainSubImage));
-//            equirect_layer.subImage.swapchain = appState.Scene.EquirectSwapChain.Handle;
-//            equirect_layer.subImage.imageRect.offset.x = 0;
-//            equirect_layer.subImage.imageRect.offset.y = 0;
-//            equirect_layer.subImage.imageRect.extent.width = appState.Scene.EquirectSwapChain.Width;
-//            equirect_layer.subImage.imageRect.extent.height =
-//                appState.Scene.EquirectSwapChain.Height;
-//            equirect_layer.subImage.imageArrayIndex = 0;
-//            XrPosef_CreateIdentity(&equirect_layer.pose);
-//            equirect_layer.radius = 10.0f;
-//            const float centralHorizontalAngle = (2.0f * MATH_PI) / 3.0f;
-//            const float upperVerticalAngle =
-//                (MATH_PI / 2.0f) * (2.0f / 3.0f); // 60 degrees north latitude
-//            const float lowerVerticalAngle = 0.0f; // equator
-//            equirect_layer.centralHorizontalAngle = centralHorizontalAngle;
-//            equirect_layer.upperVerticalAngle = upperVerticalAngle;
-//            equirect_layer.lowerVerticalAngle = lowerVerticalAngle;
-//
-//            appState.Layers[appState.LayerCount++].Equirect2 = equirect_layer;
-//        }
-
-            // Render the world-view layer (simple ground plane)
-            if (shouldRenderWorldLayer) {
-                ovrRenderer_RenderFrame(&appState.Renderer, &appState.Scene, &sceneMatrices);
-
-                XrCompositionLayerProjection projection_layer = {
-                        XR_TYPE_COMPOSITION_LAYER_PROJECTION};
-                projection_layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
-                projection_layer.layerFlags |= XR_COMPOSITION_LAYER_CORRECT_CHROMATIC_ABERRATION_BIT;
-                projection_layer.space = appState.CurrentSpace;
-                projection_layer.viewCount = ovrMaxNumEyes;
-                projection_layer.views = projection_layer_elements;
-
-                for (int eye = 0; eye < ovrMaxNumEyes; eye++) {
-                    ovrFramebuffer *frameBuffer = &appState.Renderer.FrameBuffer[eye];
-
-                    memset(
-                            &projection_layer_elements[eye], 0,
-                            sizeof(XrCompositionLayerProjectionView));
-                    projection_layer_elements[eye].type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
-
-                    XrPosef_Invert(&projection_layer_elements[eye].pose, &viewTransform[eye]);
-                    projection_layer_elements[eye].fov = projections[eye].fov;
-
-                    memset(&projection_layer_elements[eye].subImage, 0,
-                           sizeof(XrSwapchainSubImage));
-                    projection_layer_elements[eye].subImage.swapchain =
-                            frameBuffer->ColorSwapChain.Handle;
-                    projection_layer_elements[eye].subImage.imageRect.offset.x = 0;
-                    projection_layer_elements[eye].subImage.imageRect.offset.y = 0;
-                    projection_layer_elements[eye].subImage.imageRect.extent.width =
-                            frameBuffer->ColorSwapChain.Width;
-                    projection_layer_elements[eye].subImage.imageRect.extent.height =
-                            frameBuffer->ColorSwapChain.Height;
-                    projection_layer_elements[eye].subImage.imageArrayIndex = 0;
-                }
-
-                appState.Layers[appState.LayerCount++].Projection = projection_layer;
-            }
-
-            // Build the cylinder layer
-//        {
-//            XrCompositionLayerCylinderKHR cylinder_layer = {XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
-//            cylinder_layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
-//            cylinder_layer.space = appState.LocalSpace;
-//            cylinder_layer.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-//            memset(&cylinder_layer.subImage, 0, sizeof(XrSwapchainSubImage));
-//            cylinder_layer.subImage.swapchain = appState.Scene.CylinderSwapChain.Handle;
-//            cylinder_layer.subImage.imageRect.offset.x = 0;
-//            cylinder_layer.subImage.imageRect.offset.y = 0;
-//            cylinder_layer.subImage.imageRect.extent.width = appState.Scene.CylinderSwapChain.Width;
-//            cylinder_layer.subImage.imageRect.extent.height =
-//                appState.Scene.CylinderSwapChain.Height;
-//            cylinder_layer.subImage.imageArrayIndex = 0;
-//            const XrVector3f axis = {0.0f, 1.0f, 0.0f};
-//            const XrVector3f pos = {appCylPositionX, appCylPositionY, 0.0f};
-//            XrQuaternionf_CreateFromAxisAngle(&cylinder_layer.pose.orientation, &axis, -45.0f * MATH_PI / 180.0f);
-//            cylinder_layer.pose.position = pos;
-//            cylinder_layer.radius = 2.0f;
-//
-//            cylinder_layer.centralAngle = MATH_PI / 4.0;
-//            cylinder_layer.aspectRatio = 2.0f;
-//
-////            appState.Layers[appState.LayerCount++].Cylinder = cylinder_layer;
-//        }
-
-            // Build the quad layer
-            {
-
-                // Размеры панели: ширина 1.2 метра, высота 0.8 метра
-//            XrExtent2Df size = {1.0f, 1.0f};
-                float aspect = (float) appState.Scene.QuadSwapChain.Width /
-                               (float) appState.Scene.QuadSwapChain.Height;
-                XrExtent2Df size = {1.0f * aspect, 1.0f}; // Высота 1м, ширина по пропорции
-
-                // 0.0 по центру взгляда, 0.0 по высоте (на уровне глаз), -1.5 метра вперед от шлема
-                XrVector3f pos = {0.0f, 0.0f, -1.5f};
-
-                XrCompositionLayerQuad quad_layer = {XR_TYPE_COMPOSITION_LAYER_QUAD};
-                quad_layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
-
-                // ВАЖНО: привязываем к HeadSpace (к голове), чтобы панель всегда была перед глазами,
-                // либо к LocalSpace, если нужно зафиксировать её в воздухе при старте
-                quad_layer.space = appState.HeadSpace;
-                quad_layer.eyeVisibility = XR_EYE_VISIBILITY_BOTH; // Одинаково для обоих глаз
-
-                memset(&quad_layer.subImage, 0, sizeof(XrSwapchainSubImage));
-                quad_layer.subImage.swapchain = appState.Scene.QuadSwapChain.Handle;
-                quad_layer.subImage.imageRect.offset.x = 0;
-                quad_layer.subImage.imageRect.offset.y = 0;
-                quad_layer.subImage.imageRect.extent.width = appState.Scene.QuadSwapChain.Width;
-                quad_layer.subImage.imageRect.extent.height = appState.Scene.QuadSwapChain.Height;
-                quad_layer.subImage.imageArrayIndex = 0;
-
-                // Нулевой поворот без наклонов
-                XrQuaternionf_CreateIdentity(&quad_layer.pose.orientation);
-                quad_layer.pose.position = pos;
-                quad_layer.size = size;
-
-                // Добавляем один общий слой для обоих глаз
-                appState.Layers[appState.LayerCount++].Quad = quad_layer;
-            }
-
-            // Compose the layers for this frame.
-            const XrCompositionLayerBaseHeader *layers[ovrMaxLayerCount] = {0};
-            for (int i = 0; i < appState.LayerCount; i++) {
-                layers[i] = (const XrCompositionLayerBaseHeader *) &appState.Layers[i];
-            }
-
-            XrFrameEndInfo endFrameInfo = {XR_TYPE_FRAME_END_INFO};
-            endFrameInfo.displayTime = frameState.predictedDisplayTime;
-            endFrameInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-            endFrameInfo.layerCount = appState.LayerCount;
-            endFrameInfo.layers = layers;
-
-            OXR(xrEndFrame(appState.Session, &endFrameInfo));
+            appState.Layers[appState.LayerCount++].Projection = projection_layer;
         }
 
-        ovrRenderer_Destroy(&appState.Renderer);
+        float aspect = (float) appState.Scene.QuadSwapChain.Width /
+                       (float) appState.Scene.QuadSwapChain.Height;
+        XrExtent2Df size = {1.0f * aspect, 1.0f}; // Высота 1м, ширина по пропорции
+
+        // 0.0 по центру взгляда, 0.0 по высоте (на уровне глаз), -1.5 метра вперед от шлема
+        XrVector3f pos = {0.0f, 0.0f, -1.5f};
+
+        XrCompositionLayerQuad quad_layer = {XR_TYPE_COMPOSITION_LAYER_QUAD};
+        quad_layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+
+        // ВАЖНО: привязываем к HeadSpace (к голове), чтобы панель всегда была перед глазами,
+        // либо к LocalSpace, если нужно зафиксировать её в воздухе при старте
+        quad_layer.space = appState.HeadSpace;
+        quad_layer.eyeVisibility = XR_EYE_VISIBILITY_BOTH; // Одинаково для обоих глаз
+
+        memset(&quad_layer.subImage, 0, sizeof(XrSwapchainSubImage));
+        quad_layer.subImage.swapchain = appState.Scene.QuadSwapChain.Handle;
+        quad_layer.subImage.imageRect.offset.x = 0;
+        quad_layer.subImage.imageRect.offset.y = 0;
+        quad_layer.subImage.imageRect.extent.width = appState.Scene.QuadSwapChain.Width;
+        quad_layer.subImage.imageRect.extent.height = appState.Scene.QuadSwapChain.Height;
+        quad_layer.subImage.imageArrayIndex = 0;
+
+        // Нулевой поворот без наклонов
+        XrQuaternionf_CreateIdentity(&quad_layer.pose.orientation);
+        quad_layer.pose.position = pos;
+        quad_layer.size = size;
+
+        // Добавляем один общий слой для обоих глаз
+        appState.Layers[appState.LayerCount++].Quad = quad_layer;
 
 
-        free(projections);
-
-        ovrScene_Destroy(&appState.Scene);
-        ovrEgl_DestroyContext(&appState.Egl);
-
-        OXR(xrDestroySpace(appState.HeadSpace));
-        OXR(xrDestroySpace(appState.LocalSpace));
-        // StageSpace is optional.
-        if (appState.StageSpace != XR_NULL_HANDLE) {
-            OXR(xrDestroySpace(appState.StageSpace));
+        // Compose the layers for this frame.
+        const XrCompositionLayerBaseHeader *layers[ovrMaxLayerCount] = {0};
+        for (int i = 0; i < appState.LayerCount; i++) {
+            layers[i] = (const XrCompositionLayerBaseHeader *) &appState.Layers[i];
         }
-        OXR(xrDestroySpace(appState.FakeStageSpace));
-        appState.CurrentSpace = XR_NULL_HANDLE;
-        OXR(xrDestroySession(appState.Session));
-        OXR(xrDestroyInstance(appState.Instance));
 
-        ovrApp_Destroy(&appState);
+        XrFrameEndInfo endFrameInfo = {XR_TYPE_FRAME_END_INFO};
+        endFrameInfo.displayTime = frameState.predictedDisplayTime;
+        endFrameInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+        endFrameInfo.layerCount = appState.LayerCount;
+        endFrameInfo.layers = layers;
+
+        OXR(xrEndFrame(appState.Session, &endFrameInfo));
+    }
+
+    ovrRenderer_Destroy(&appState.Renderer);
+
+
+    free(projections);
+
+    ovrEgl_DestroyContext(&appState.Egl);
+
+    OXR(xrDestroySpace(appState.HeadSpace));
+    OXR(xrDestroySpace(appState.LocalSpace));
+    // StageSpace is optional.
+    if (appState.StageSpace != XR_NULL_HANDLE) {
+        OXR(xrDestroySpace(appState.StageSpace));
+    }
+    OXR(xrDestroySpace(appState.FakeStageSpace));
+    appState.CurrentSpace = XR_NULL_HANDLE;
+    OXR(xrDestroySession(appState.Session));
+    OXR(xrDestroyInstance(appState.Instance));
+
+    ovrApp_Destroy(&appState);
 
 #if defined(__cplusplus)
-        app->activity->vm->DetachCurrentThread();
+    app->activity->vm->DetachCurrentThread();
 #else
-        (*app->activity->vm)->DetachCurrentThread(app->activity->vm);
+    (*app->activity->vm)->DetachCurrentThread(app->activity->vm);
 #endif
-    }
+}
