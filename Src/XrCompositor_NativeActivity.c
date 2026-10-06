@@ -1282,306 +1282,6 @@ static void ovrFramebuffer_Release(ovrFramebuffer *frameBuffer) {
 /*
 ================================================================================
 
-KTX Loading
-
-================================================================================
-*/
-
-typedef struct {
-    int width;
-    int height;
-    int depth;
-    GLenum internalFormat;
-    GLenum target;
-    int numberOfArrayElements;
-    int numberOfFaces;
-    int numberOfMipmapLevels;
-    bool mipSizeStored;
-
-    const void *data; // caller responsible for freeing memory
-    int dataOffset;
-    int dataSize;
-} ktxImageInfo_t;
-
-bool LoadImageDataFromKTXFile(AAssetManager *amgr, const char *assetName, ktxImageInfo_t *outInfo) {
-#pragma pack(1)
-    typedef struct {
-        unsigned char identifier[12];
-        unsigned int endianness;
-        unsigned int glType;
-        unsigned int glTypeSize;
-        unsigned int glFormat;
-        unsigned int glInternalFormat;
-        unsigned int glBaseInternalFormat;
-        unsigned int pixelWidth;
-        unsigned int pixelHeight;
-        unsigned int pixelDepth;
-        unsigned int numberOfArrayElements;
-        unsigned int numberOfFaces;
-        unsigned int numberOfMipmapLevels;
-        unsigned int bytesOfKeyValueData;
-    } GlHeaderKTX_t;
-#pragma pack()
-
-    AAsset *asset = AAssetManager_open(amgr, assetName, AASSET_MODE_BUFFER);
-    if (asset == NULL) {
-        ALOGE("Failed to open %s", assetName);
-        return false;
-    }
-    const void *buffer = AAsset_getBuffer(asset);
-    if (buffer == NULL) {
-        ALOGE("Failed to read %s", assetName);
-        return false;
-    }
-    size_t bufferSize = AAsset_getLength(asset);
-
-    if (bufferSize < sizeof(GlHeaderKTX_t)) {
-        ALOGE("%s: Invalid KTX file", assetName);
-        return false;
-    }
-
-    const unsigned char fileIdentifier[12] = {
-            (unsigned char) '\xAB',
-            'K',
-            'T',
-            'X',
-            ' ',
-            '1',
-            '1',
-            (unsigned char) '\xBB',
-            '\r',
-            '\n',
-            '\x1A',
-            '\n'};
-
-    const GlHeaderKTX_t *header = (GlHeaderKTX_t *) buffer;
-    if (memcmp(header->identifier, fileIdentifier, sizeof(fileIdentifier)) != 0) {
-        ALOGE("%s: Invalid KTX file", assetName);
-        return false;
-    }
-    // only support little endian
-    if (header->endianness != 0x04030201) {
-        ALOGE("%s: KTX file has wrong endianness", assetName);
-        return false;
-    }
-    // only support unsigned byte
-    if (header->glType != GL_UNSIGNED_BYTE) {
-        ALOGE("%s: KTX file has unsupported glType %d", assetName, header->glType);
-        return false;
-    }
-    // skip the key value data
-    const size_t startTex = sizeof(GlHeaderKTX_t) + header->bytesOfKeyValueData;
-    if ((startTex < sizeof(GlHeaderKTX_t)) || (startTex >= bufferSize)) {
-        ALOGE("%s: Invalid KTX header sizes", assetName);
-        return false;
-    }
-
-    outInfo->width = header->pixelWidth;
-    outInfo->height = header->pixelHeight;
-    outInfo->depth = header->pixelDepth;
-    outInfo->internalFormat = header->glInternalFormat;
-    outInfo->numberOfArrayElements =
-            (header->numberOfArrayElements >= 1) ? header->numberOfArrayElements : 1;
-    outInfo->numberOfFaces = (header->numberOfFaces >= 1) ? header->numberOfFaces : 1;
-    outInfo->numberOfMipmapLevels = header->numberOfMipmapLevels;
-    outInfo->mipSizeStored = true;
-    outInfo->data = buffer;
-    outInfo->dataOffset = startTex;
-    outInfo->dataSize = bufferSize;
-
-    outInfo->target =
-            ((outInfo->depth > 1)
-             ? GL_TEXTURE_3D
-             : ((outInfo->numberOfFaces > 1)
-                ? ((outInfo->numberOfArrayElements > 1) ? GL_TEXTURE_CUBE_MAP_ARRAY
-                                                        : GL_TEXTURE_CUBE_MAP)
-                : ((outInfo->numberOfArrayElements > 1) ? GL_TEXTURE_2D_ARRAY
-                                                        : GL_TEXTURE_2D)));
-
-    return true;
-}
-
-bool LoadTextureFromKTXImageMemory(const ktxImageInfo_t *info, const int textureId) {
-    if (info == NULL) {
-        return false;
-    }
-
-    if (info->data != NULL) {
-        GL(glBindTexture(info->target, textureId));
-
-        const int numDataLevels = info->numberOfMipmapLevels;
-        const unsigned char *levelData = (const unsigned char *) (info->data) + info->dataOffset;
-        const unsigned char *endOfBuffer = levelData + (info->dataSize - info->dataOffset);
-
-        for (int i = 0; i < numDataLevels; i++) {
-            const int w = (info->width >> i) >= 1 ? (info->width >> i) : 1;
-            const int h = (info->height >> i) >= 1 ? (info->height >> i) : 1;
-            const int d = (info->depth >> i) >= 1 ? (info->depth >> i) : 1;
-
-            size_t mipSize = 0;
-            bool compressed = false;
-            GLenum glFormat = GL_RGBA;
-            GLenum glDataType = GL_UNSIGNED_BYTE;
-            switch (info->internalFormat) {
-                case GL_R8: {
-                    mipSize = w * h * d * 1 * sizeof(unsigned char);
-                    glFormat = GL_RED;
-                    glDataType = GL_UNSIGNED_BYTE;
-                    break;
-                }
-                case GL_RG8: {
-                    mipSize = w * h * d * 2 * sizeof(unsigned char);
-                    glFormat = GL_RG;
-                    glDataType = GL_UNSIGNED_BYTE;
-                    break;
-                }
-                case GL_RGB8: {
-                    mipSize = w * h * d * 3 * sizeof(unsigned char);
-                    glFormat = GL_RGB;
-                    glDataType = GL_UNSIGNED_BYTE;
-                    break;
-                }
-                case GL_RGBA8: {
-                    mipSize = w * h * d * 4 * sizeof(unsigned char);
-                    glFormat = GL_RGBA;
-                    glDataType = GL_UNSIGNED_BYTE;
-                    break;
-                }
-            }
-            if (mipSize == 0) {
-                ALOGE("Unsupported image format %d", info->internalFormat);
-                GL(glBindTexture(info->target, 0));
-                return false;
-            }
-
-            if (info->numberOfArrayElements > 1) {
-                mipSize = mipSize * info->numberOfArrayElements * info->numberOfFaces;
-            }
-
-            // ALOGV( "mipSize%d = %zu (%d)", i, mipSize, info->numberOfMipmapLevels );
-
-            if (info->mipSizeStored) {
-                if (levelData + 4 > endOfBuffer) {
-                    ALOGE("Image data exceeds buffer size");
-                    GL(glBindTexture(info->target, 0));
-                    return false;
-                }
-                const size_t storedMipSize = (size_t) *(const unsigned int *) levelData;
-                // ALOGV( "storedMipSize = %zu", storedMipSize );
-                mipSize = storedMipSize;
-                levelData += 4;
-            }
-
-            if (info->depth <= 1 && info->numberOfArrayElements <= 1) {
-                for (int face = 0; face < info->numberOfFaces; face++) {
-                    if (mipSize <= 0 || mipSize > (size_t) (endOfBuffer - levelData)) {
-                        ALOGE(
-                                "Mip %d data exceeds buffer size (%zu > %zu)",
-                                i,
-                                mipSize,
-                                (endOfBuffer - levelData));
-                        GL(glBindTexture(info->target, 0));
-                        return false;
-                    }
-
-                    const GLenum uploadTarget = (info->target == GL_TEXTURE_CUBE_MAP)
-                                                ? GL_TEXTURE_CUBE_MAP_POSITIVE_X
-                                                : GL_TEXTURE_2D;
-                    if (compressed) {
-                        GL(glCompressedTexSubImage2D(
-                                uploadTarget + face,
-                                i,
-                                0,
-                                0,
-                                w,
-                                h,
-                                info->internalFormat,
-                                (GLsizei) mipSize,
-                                levelData));
-                    } else {
-                        GL(glTexSubImage2D(
-                                uploadTarget + face, i, 0, 0, w, h, glFormat, glDataType,
-                                levelData));
-                    }
-
-                    levelData += mipSize;
-
-                    if (info->mipSizeStored) {
-                        levelData += 3 - ((mipSize + 3) % 4);
-                        if (levelData > endOfBuffer) {
-                            ALOGE("Image data exceeds buffer size");
-                            GL(glBindTexture(info->target, 0));
-                            return false;
-                        }
-                    }
-                }
-            } else {
-                if (mipSize <= 0 || mipSize > (size_t) (endOfBuffer - levelData)) {
-                    ALOGE(
-                            "Mip %d data exceeds buffer size (%zu > %zu)",
-                            i,
-                            mipSize,
-                            (endOfBuffer - levelData));
-                    GL(glBindTexture(info->target, 0));
-                    return false;
-                }
-
-                if (compressed) {
-                    GL(glCompressedTexSubImage3D(
-                            info->target,
-                            i,
-                            0,
-                            0,
-                            0,
-                            w,
-                            h,
-                            d * info->numberOfArrayElements,
-                            info->internalFormat,
-                            (GLsizei) mipSize,
-                            levelData));
-                } else {
-                    GL(glTexSubImage3D(
-                            info->target,
-                            i,
-                            0,
-                            0,
-                            0,
-                            w,
-                            h,
-                            d * info->numberOfArrayElements,
-                            glFormat,
-                            glDataType,
-                            levelData));
-                }
-
-                levelData += mipSize;
-
-                if (info->mipSizeStored) {
-                    levelData += 3 - ((mipSize + 3) % 4);
-                    if (levelData > endOfBuffer) {
-                        ALOGE("Image data exceeds buffer size");
-                        GL(glBindTexture(info->target, 0));
-                        return false;
-                    }
-                }
-            }
-        }
-
-        GL(glTexParameteri(
-                info->target,
-                GL_TEXTURE_MIN_FILTER,
-                (info->numberOfMipmapLevels > 1) ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR));
-        GL(glTexParameteri(info->target, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
-
-        GL(glBindTexture(info->target, 0));
-    }
-
-    return true;
-}
-
-/*
-================================================================================
-
 ovrTrackedController
 
 ================================================================================
@@ -1684,7 +1384,10 @@ static void ovrScene_DestroyVAOs(ovrScene *scene) {
 
 static void
 ovrScene_Create(AAssetManager *amgr, XrInstance instance, XrSession session, ovrScene *scene) {
-    // Simple ground plane and box geometry.
+    // =========================================================================
+    // 1. СТАРЫЙ 3D-МИР (Пол и кубы)
+    // На следующем шаге удалим его целиком.
+    // =========================================================================
     {
         ovrProgram_Create(&scene->Program, VERTEX_SHADER, FRAGMENT_SHADER);
         ovrGeometry_CreateGroundPlane(&scene->GroundPlane);
@@ -1693,332 +1396,49 @@ ovrScene_Create(AAssetManager *amgr, XrInstance instance, XrSession session, ovr
         ovrScene_CreateVAOs(scene);
     }
 
-    // Simple cubemap loaded from ktx file on the sdcard. NOTE: Currently only
-    // handles texture2d or cubemap types.
+    // =========================================================================
+    // 2. НАШ МОДУЛЬ: ВИРТУАЛЬНЫЙ ЭКРАН (QUAD LAYER)
+    // Загрузка PNG и создание ровно одного рабочего SwapChain.
+    // =========================================================================
     {
-        ktxImageInfo_t ktxImageInfo;
-        memset(&ktxImageInfo, 0, sizeof(ktxImageInfo_t));
-        if (LoadImageDataFromKTXFile(amgr, "cubemap256.ktx", &ktxImageInfo) == true) {
-            int swapChainTexId = 0;
-            XrSwapchainCreateInfo swapChainCreateInfo = {XR_TYPE_SWAPCHAIN_CREATE_INFO};
-            swapChainCreateInfo.createFlags = XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT;
-            swapChainCreateInfo.usageFlags =
-                    XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
-            swapChainCreateInfo.format = ktxImageInfo.internalFormat;
-            swapChainCreateInfo.sampleCount = 1;
-            swapChainCreateInfo.width = ktxImageInfo.width;
-            swapChainCreateInfo.height = ktxImageInfo.height;
-            swapChainCreateInfo.faceCount = ktxImageInfo.numberOfFaces;
-            swapChainCreateInfo.arraySize = ktxImageInfo.numberOfArrayElements;
-            swapChainCreateInfo.mipCount = ktxImageInfo.numberOfMipmapLevels;
+        // 1. Декодируем image.png через stb_image
+        AAsset *asset = AAssetManager_open(amgr, "image.png", AASSET_MODE_BUFFER);
+        int imgWidth = 0, imgHeight = 0, channels = 0;
+        uint32_t *texData = NULL;
 
-            scene->CubeMapSwapChain.Width = swapChainCreateInfo.width;
-            scene->CubeMapSwapChain.Height = swapChainCreateInfo.height;
+        if (asset) {
+            off_t fileSize = AAsset_getLength(asset);
+            const void* fileBuffer = AAsset_getBuffer(asset);
 
-            // Create the swapchain.
-            OXR(xrCreateSwapchain(session, &swapChainCreateInfo, &scene->CubeMapSwapChain.Handle));
-            // Get the number of swapchain images.
-            uint32_t length;
-            OXR(xrEnumerateSwapchainImages(scene->CubeMapSwapChain.Handle, 0, &length, NULL));
-            scene->CubeMapSwapChainImage =
-                    (XrSwapchainImageOpenGLESKHR *) malloc(
-                            length * sizeof(XrSwapchainImageOpenGLESKHR));
-            for (uint32_t i = 0; i < length; i++) {
-                scene->CubeMapSwapChainImage[i].type = XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR;
-                scene->CubeMapSwapChainImage[i].next = NULL;
-            }
-            OXR(xrEnumerateSwapchainImages(
-                    scene->CubeMapSwapChain.Handle,
-                    length,
-                    &length,
-                    (XrSwapchainImageBaseHeader *) scene->CubeMapSwapChainImage));
+            // Переворачиваем картинку по вертикали под систему координат OpenGL ES (Y снизу вверх)
+            stbi_set_flip_vertically_on_load(true);
 
-            swapChainTexId = scene->CubeMapSwapChainImage[0].image;
+            texData = (uint32_t*)stbi_load_from_memory(
+                    (const stbi_uc*)fileBuffer, (int)fileSize, &imgWidth, &imgHeight, &channels, 4);
 
-            if (LoadTextureFromKTXImageMemory(&ktxImageInfo, swapChainTexId) == false) {
-                ALOGE("Failed to load texture from KTX image");
-            }
-
-            uint32_t index = 0;
-            XrSwapchainImageAcquireInfo acquireInfo = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-            OXR(xrAcquireSwapchainImage(scene->CubeMapSwapChain.Handle, &acquireInfo, &index));
-
-            XrSwapchainImageWaitInfo waitInfo = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-            OXR(xrWaitSwapchainImage(scene->CubeMapSwapChain.Handle, &waitInfo));
-
-            XrSwapchainImageReleaseInfo releaseInfo = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-            OXR(xrReleaseSwapchainImage(scene->CubeMapSwapChain.Handle, &releaseInfo));
-        } else {
-            ALOGE("Failed to load KTX image - generating procedural cubemap");
-            XrSwapchainCreateInfo swapChainCreateInfo = {XR_TYPE_SWAPCHAIN_CREATE_INFO};
-            swapChainCreateInfo.createFlags = XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT;
-            swapChainCreateInfo.usageFlags =
-                    XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
-            swapChainCreateInfo.format = GL_RGBA8;
-            swapChainCreateInfo.sampleCount = 1;
-            int w = 512;
-            swapChainCreateInfo.width = w;
-            swapChainCreateInfo.height = w;
-            swapChainCreateInfo.faceCount = 6;
-            swapChainCreateInfo.arraySize = 1;
-            swapChainCreateInfo.mipCount = 1;
-
-            scene->CubeMapSwapChain.Width = w;
-            scene->CubeMapSwapChain.Height = w;
-
-            // Create the swapchain.
-            OXR(xrCreateSwapchain(session, &swapChainCreateInfo, &scene->CubeMapSwapChain.Handle));
-            // Get the number of swapchain images.
-            uint32_t length;
-            OXR(xrEnumerateSwapchainImages(scene->CubeMapSwapChain.Handle, 0, &length, NULL));
-            scene->CubeMapSwapChainImage =
-                    (XrSwapchainImageOpenGLESKHR *) malloc(
-                            length * sizeof(XrSwapchainImageOpenGLESKHR));
-            for (uint32_t i = 0; i < length; i++) {
-                scene->CubeMapSwapChainImage[i].type = XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR;
-                scene->CubeMapSwapChainImage[i].next = NULL;
-            }
-            OXR(xrEnumerateSwapchainImages(
-                    scene->CubeMapSwapChain.Handle,
-                    length,
-                    &length,
-                    (XrSwapchainImageBaseHeader *) scene->CubeMapSwapChainImage));
-
-            uint32_t *img = (uint32_t *) malloc(w * w * sizeof(uint32_t));
-            for (int j = 0; j < w; j++) {
-                for (int i = 0; i < w; i++) {
-                    img[j * w + i] = 0xff000000 + (((j * 256) / w) << 8) + (((i * 256) / w) << 0);
-                }
-            }
-            GL(glBindTexture(GL_TEXTURE_CUBE_MAP, scene->CubeMapSwapChainImage[0].image));
-            const int start = 3 * w / 8;
-            const int stop = 5 * w / 8;
-            for (int j = start; j < stop; j++) {
-                for (int i = start; i < stop; i++) {
-                    img[j * w + i] = 0xff0000ff;
-                }
-            }
-            GL(glTexSubImage2D(
-                    GL_TEXTURE_CUBE_MAP_POSITIVE_X, 0, 0, 0, w, w, GL_RGBA, GL_UNSIGNED_BYTE, img));
-            for (int j = start; j < stop; j++) {
-                for (int i = start; i < stop; i++) {
-                    img[j * w + i] = 0xffffff00;
-                }
-            }
-            GL(glTexSubImage2D(
-                    GL_TEXTURE_CUBE_MAP_NEGATIVE_X, 0, 0, 0, w, w, GL_RGBA, GL_UNSIGNED_BYTE, img));
-            for (int j = start; j < stop; j++) {
-                for (int i = start; i < stop; i++) {
-                    img[j * w + i] = 0xff00ff00;
-                }
-            }
-            GL(glTexSubImage2D(
-                    GL_TEXTURE_CUBE_MAP_POSITIVE_Y, 0, 0, 0, w, w, GL_RGBA, GL_UNSIGNED_BYTE, img));
-            for (int j = start; j < stop; j++) {
-                for (int i = start; i < stop; i++) {
-                    img[j * w + i] = 0xffff00ff;
-                }
-            }
-            GL(glTexSubImage2D(
-                    GL_TEXTURE_CUBE_MAP_NEGATIVE_Y, 0, 0, 0, w, w, GL_RGBA, GL_UNSIGNED_BYTE, img));
-            for (int j = start; j < stop; j++) {
-                for (int i = start; i < stop; i++) {
-                    img[j * w + i] = 0xffff0000;
-                }
-            }
-            GL(glTexSubImage2D(
-                    GL_TEXTURE_CUBE_MAP_POSITIVE_Z, 0, 0, 0, w, w, GL_RGBA, GL_UNSIGNED_BYTE, img));
-            for (int j = start; j < stop; j++) {
-                for (int i = start; i < stop; i++) {
-                    img[j * w + i] = 0xff00ffff;
-                }
-            }
-            GL(glTexSubImage2D(
-                    GL_TEXTURE_CUBE_MAP_NEGATIVE_Z, 0, 0, 0, w, w, GL_RGBA, GL_UNSIGNED_BYTE, img));
-
-            free(img);
-
-            uint32_t index = 0;
-            XrSwapchainImageAcquireInfo acquireInfo = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-            OXR(xrAcquireSwapchainImage(scene->CubeMapSwapChain.Handle, &acquireInfo, &index));
-
-            XrSwapchainImageWaitInfo waitInfo = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-            OXR(xrWaitSwapchainImage(scene->CubeMapSwapChain.Handle, &waitInfo));
-
-            XrSwapchainImageReleaseInfo releaseInfo = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-            OXR(xrReleaseSwapchainImage(scene->CubeMapSwapChain.Handle, &releaseInfo));
+            AAsset_close(asset);
         }
-    }
 
-    // Simple checkerboard pattern.
-    {
-        const int width = 512;
-        const int height = 256;
+        // Запасная заглушка, если файл не найден в assets
+        if (!texData) {
+            ALOGE("Внимание: image.png не найден в assets, рисуем заглушку!");
+            imgWidth = 256;
+            imgHeight = 256;
+            texData = (uint32_t *) malloc(imgWidth * imgHeight * sizeof(uint32_t));
+            for (int i = 0; i < imgWidth * imgHeight; i++) {
+                texData[i] = 0xFF00FF00;
+            }
+        }
+
+        // 2. Создаем swapchain под реальный размер картинки
         XrSwapchainCreateInfo swapChainCreateInfo = {XR_TYPE_SWAPCHAIN_CREATE_INFO};
         swapChainCreateInfo.createFlags = XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT;
         swapChainCreateInfo.usageFlags =
                 XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
         swapChainCreateInfo.format = GL_SRGB8_ALPHA8;
         swapChainCreateInfo.sampleCount = 1;
-        swapChainCreateInfo.width = width;
-        swapChainCreateInfo.height = height;
-        swapChainCreateInfo.faceCount = 1;
-        swapChainCreateInfo.arraySize = 1;
-        swapChainCreateInfo.mipCount = 1;
-
-        scene->EquirectSwapChain.Width = swapChainCreateInfo.width;
-        scene->EquirectSwapChain.Height = swapChainCreateInfo.height;
-
-        // Create the swapchain.
-        OXR(xrCreateSwapchain(session, &swapChainCreateInfo, &scene->EquirectSwapChain.Handle));
-        // Get the number of swapchain images.
-        uint32_t length;
-        OXR(xrEnumerateSwapchainImages(scene->EquirectSwapChain.Handle, 0, &length, NULL));
-        scene->EquirectSwapChainImage =
-                (XrSwapchainImageOpenGLESKHR *) malloc(
-                        length * sizeof(XrSwapchainImageOpenGLESKHR));
-
-        for (uint32_t i = 0; i < length; i++) {
-            scene->EquirectSwapChainImage[i].type = XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR;
-            scene->EquirectSwapChainImage[i].next = NULL;
-        }
-        OXR(xrEnumerateSwapchainImages(
-                scene->EquirectSwapChain.Handle,
-                length,
-                &length,
-                (XrSwapchainImageBaseHeader *) scene->EquirectSwapChainImage));
-
-        uint32_t *texData = (uint32_t *) malloc(width * height * sizeof(uint32_t));
-
-        for (int y = 0; y < height; y++) {
-            float greenfrac = y / (height - 1.0f);
-            uint32_t green = ((uint32_t) (255 * greenfrac)) << 8;
-            for (int x = 0; x < width; x++) {
-                float redfrac = x / (width - 1.0f);
-                uint32_t red = ((uint32_t) (255 * redfrac));
-                texData[y * width + x] = (x ^ y) & 16 ? 0xFFFFFFFF : (0xFF000000 | green | red);
-            }
-        }
-
-        const int texId = scene->EquirectSwapChainImage[0].image;
-        glBindTexture(GL_TEXTURE_2D, texId);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, texData);
-        glBindTexture(GL_TEXTURE_2D, 0);
-        free(texData);
-
-        uint32_t index = 0;
-        XrSwapchainImageAcquireInfo acquireInfo = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-        OXR(xrAcquireSwapchainImage(scene->EquirectSwapChain.Handle, &acquireInfo, &index));
-
-        XrSwapchainImageWaitInfo waitInfo = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-        OXR(xrWaitSwapchainImage(scene->EquirectSwapChain.Handle, &waitInfo));
-
-        XrSwapchainImageReleaseInfo releaseInfo = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-        OXR(xrReleaseSwapchainImage(scene->EquirectSwapChain.Handle, &releaseInfo));
-    }
-
-    // Simple checkerboard pattern.
-    {
-        static const int CYLINDER_WIDTH = 512;
-        static const int CYLINDER_HEIGHT = 128;
-
-        XrSwapchainCreateInfo swapChainCreateInfo = {XR_TYPE_SWAPCHAIN_CREATE_INFO};
-        swapChainCreateInfo.createFlags = XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT;
-        swapChainCreateInfo.usageFlags =
-                XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
-        swapChainCreateInfo.format = GL_SRGB8_ALPHA8;
-        swapChainCreateInfo.sampleCount = 1;
-        swapChainCreateInfo.width = CYLINDER_WIDTH;
-        swapChainCreateInfo.height = CYLINDER_HEIGHT;
-        swapChainCreateInfo.faceCount = 1;
-        swapChainCreateInfo.arraySize = 1;
-        swapChainCreateInfo.mipCount = 1;
-
-        scene->CylinderSwapChain.Width = swapChainCreateInfo.width;
-        scene->CylinderSwapChain.Height = swapChainCreateInfo.height;
-
-        // Create the swapchain.
-        OXR(xrCreateSwapchain(session, &swapChainCreateInfo, &scene->CylinderSwapChain.Handle));
-        // Get the number of swapchain images.
-        uint32_t length;
-        OXR(xrEnumerateSwapchainImages(scene->CylinderSwapChain.Handle, 0, &length, NULL));
-        scene->CylinderSwapChainImage =
-                (XrSwapchainImageOpenGLESKHR *) malloc(
-                        length * sizeof(XrSwapchainImageOpenGLESKHR));
-        for (uint32_t i = 0; i < length; i++) {
-            scene->CylinderSwapChainImage[i].type = XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR;
-            scene->CylinderSwapChainImage[i].next = NULL;
-        }
-        OXR(xrEnumerateSwapchainImages(
-                scene->CylinderSwapChain.Handle,
-                length,
-                &length,
-                (XrSwapchainImageBaseHeader *) scene->CylinderSwapChainImage));
-
-        uint32_t *texData = (uint32_t *) malloc(
-                CYLINDER_WIDTH * CYLINDER_HEIGHT * sizeof(uint32_t));
-
-        for (int y = 0; y < CYLINDER_HEIGHT; y++) {
-            for (int x = 0; x < CYLINDER_WIDTH; x++) {
-                texData[y * CYLINDER_WIDTH + x] = (x ^ y) & 64 ? 0xFF6464F0 : 0xFFF06464;
-            }
-        }
-        for (int y = 0; y < CYLINDER_HEIGHT; y++) {
-            int g = 255.0f * (y / (CYLINDER_HEIGHT - 1.0f));
-            texData[y * CYLINDER_WIDTH] = 0xff000000 | (g << 8);
-        }
-        for (int x = 0; x < CYLINDER_WIDTH; x++) {
-            int r = 255.0f * (x / (CYLINDER_WIDTH - 1.0f));
-            texData[x] = 0xff000000 | r;
-        }
-
-        const int texId = scene->CylinderSwapChainImage[0].image;
-
-        glBindTexture(GL_TEXTURE_2D, texId);
-        glTexSubImage2D(
-                GL_TEXTURE_2D,
-                0,
-                0,
-                0,
-                CYLINDER_WIDTH,
-                CYLINDER_HEIGHT,
-                GL_RGBA,
-                GL_UNSIGNED_BYTE,
-                texData);
-
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
-        GLfloat borderColor[] = {0.0f, 0.0f, 0.0f, 0.0f};
-        glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, borderColor);
-
-        glBindTexture(GL_TEXTURE_2D, 0);
-
-        free(texData);
-
-        uint32_t index = 0;
-        XrSwapchainImageAcquireInfo acquireInfo = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-        OXR(xrAcquireSwapchainImage(scene->CylinderSwapChain.Handle, &acquireInfo, &index));
-
-        XrSwapchainImageWaitInfo waitInfo = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-        OXR(xrWaitSwapchainImage(scene->CylinderSwapChain.Handle, &waitInfo));
-
-        XrSwapchainImageReleaseInfo releaseInfo = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-        OXR(xrReleaseSwapchainImage(scene->CylinderSwapChain.Handle, &releaseInfo));
-    }
-
-    // Simple checkerboard pattern.
-    {
-        static const int QUAD_WIDTH = 256;
-        static const int QUAD_HEIGHT = 256;
-
-        XrSwapchainCreateInfo swapChainCreateInfo = {XR_TYPE_SWAPCHAIN_CREATE_INFO};
-        swapChainCreateInfo.createFlags = XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT;
-        swapChainCreateInfo.usageFlags =
-                XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
-        swapChainCreateInfo.format = GL_SRGB8_ALPHA8;
-        swapChainCreateInfo.sampleCount = 1;
-        swapChainCreateInfo.width = QUAD_WIDTH;
-        swapChainCreateInfo.height = QUAD_HEIGHT;
+        swapChainCreateInfo.width = imgWidth;
+        swapChainCreateInfo.height = imgHeight;
         swapChainCreateInfo.faceCount = 1;
         swapChainCreateInfo.arraySize = 1;
         swapChainCreateInfo.mipCount = 1;
@@ -2026,10 +1446,9 @@ ovrScene_Create(AAssetManager *amgr, XrInstance instance, XrSession session, ovr
         scene->QuadSwapChain.Width = swapChainCreateInfo.width;
         scene->QuadSwapChain.Height = swapChainCreateInfo.height;
 
-        // Create the swapchain.
         OXR(xrCreateSwapchain(session, &swapChainCreateInfo, &scene->QuadSwapChain.Handle));
-        // Get the number of swapchain images.
-        uint32_t length;
+
+        uint32_t length = 0;
         OXR(xrEnumerateSwapchainImages(scene->QuadSwapChain.Handle, 0, &length, NULL));
         scene->QuadSwapChainImage =
                 (XrSwapchainImageOpenGLESKHR *) malloc(
@@ -2043,106 +1462,42 @@ ovrScene_Create(AAssetManager *amgr, XrInstance instance, XrSession session, ovr
                 length,
                 &length,
                 (XrSwapchainImageBaseHeader *) scene->QuadSwapChainImage));
-        // 1. Читаем image.png из папки assets
-        // Quad layer texture loading
-        {
-            // 1. Декодируем image.png через stb_image
-            AAsset *asset = AAssetManager_open(amgr, "image.png", AASSET_MODE_BUFFER);
-            int imgWidth = 0, imgHeight = 0, channels = 0;
-            uint32_t *texData = NULL;
 
-            if (asset) {
-                off_t fileSize = AAsset_getLength(asset);
-                const void* fileBuffer = AAsset_getBuffer(asset);
+        // 3. Загружаем пиксели в текстуру OpenGL
+        const int texId = scene->QuadSwapChainImage[0].image;
+        glBindTexture(GL_TEXTURE_2D, texId);
+        glTexSubImage2D(
+                GL_TEXTURE_2D,
+                0,
+                0,
+                0,
+                imgWidth,
+                imgHeight,
+                GL_RGBA,
+                GL_UNSIGNED_BYTE,
+                texData);
 
-                // Переворачиваем картинку по вертикали под систему координат OpenGL ES (Y снизу вверх)
-                stbi_set_flip_vertically_on_load(true);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+        GLfloat borderColor[] = {0.0f, 0.0f, 0.0f, 0.0f};
+        glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, borderColor);
+        glBindTexture(GL_TEXTURE_2D, 0);
 
-                texData = (uint32_t*)stbi_load_from_memory(
-                        (const stbi_uc*)fileBuffer, (int)fileSize, &imgWidth, &imgHeight, &channels, 4);
+        stbi_image_free(texData);
 
-                AAsset_close(asset);
-            }
+        // 4. Завершаем инициализацию статического свопчейна
+        uint32_t index = 0;
+        XrSwapchainImageAcquireInfo acquireInfo = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+        OXR(xrAcquireSwapchainImage(scene->QuadSwapChain.Handle, &acquireInfo, &index));
 
-            // Запасная заглушка, если файл не найден в assets
-            if (!texData) {
-                ALOGE("Внимание: image.png не найден в assets, рисуем заглушку!");
-                imgWidth = 256;
-                imgHeight = 256;
-                texData = (uint32_t *) malloc(imgWidth * imgHeight * sizeof(uint32_t));
-                for (int i = 0; i < imgWidth * imgHeight; i++) {
-                    texData[i] = 0xFF00FF00;
-                }
-            }
+        XrSwapchainImageWaitInfo waitInfo = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+        OXR(xrWaitSwapchainImage(scene->QuadSwapChain.Handle, &waitInfo));
 
-            // 2. Создаем swapchain под реальный размер картинки
-            XrSwapchainCreateInfo swapChainCreateInfo = {XR_TYPE_SWAPCHAIN_CREATE_INFO};
-            swapChainCreateInfo.createFlags = XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT;
-            swapChainCreateInfo.usageFlags =
-                    XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
-            swapChainCreateInfo.format = GL_SRGB8_ALPHA8;
-            swapChainCreateInfo.sampleCount = 1;
-            swapChainCreateInfo.width = imgWidth;
-            swapChainCreateInfo.height = imgHeight;
-            swapChainCreateInfo.faceCount = 1;
-            swapChainCreateInfo.arraySize = 1;
-            swapChainCreateInfo.mipCount = 1;
-
-            scene->QuadSwapChain.Width = swapChainCreateInfo.width;
-            scene->QuadSwapChain.Height = swapChainCreateInfo.height;
-
-            OXR(xrCreateSwapchain(session, &swapChainCreateInfo, &scene->QuadSwapChain.Handle));
-
-            uint32_t length = 0;
-            OXR(xrEnumerateSwapchainImages(scene->QuadSwapChain.Handle, 0, &length, NULL));
-            scene->QuadSwapChainImage =
-                    (XrSwapchainImageOpenGLESKHR *) malloc(
-                            length * sizeof(XrSwapchainImageOpenGLESKHR));
-            for (uint32_t i = 0; i < length; i++) {
-                scene->QuadSwapChainImage[i].type = XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR;
-                scene->QuadSwapChainImage[i].next = NULL;
-            }
-            OXR(xrEnumerateSwapchainImages(
-                    scene->QuadSwapChain.Handle,
-                    length,
-                    &length,
-                    (XrSwapchainImageBaseHeader *) scene->QuadSwapChainImage));
-
-            // 3. Загружаем пиксели в текстуру OpenGL
-            const int texId = scene->QuadSwapChainImage[0].image;
-            glBindTexture(GL_TEXTURE_2D, texId);
-            glTexSubImage2D(
-                    GL_TEXTURE_2D,
-                    0,
-                    0,
-                    0,
-                    imgWidth,
-                    imgHeight,
-                    GL_RGBA,
-                    GL_UNSIGNED_BYTE,
-                    texData);
-
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
-            GLfloat borderColor[] = {0.0f, 0.0f, 0.0f, 0.0f};
-            glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, borderColor);
-            glBindTexture(GL_TEXTURE_2D, 0);
-
-            stbi_image_free(texData);
-
-            uint32_t index = 0;
-            XrSwapchainImageAcquireInfo acquireInfo = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-            OXR(xrAcquireSwapchainImage(scene->QuadSwapChain.Handle, &acquireInfo, &index));
-
-            XrSwapchainImageWaitInfo waitInfo = {XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
-            OXR(xrWaitSwapchainImage(scene->QuadSwapChain.Handle, &waitInfo));
-
-            XrSwapchainImageReleaseInfo releaseInfo = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-            OXR(xrReleaseSwapchainImage(scene->QuadSwapChain.Handle, &releaseInfo));
-        }
-
-        scene->CreatedScene = true;
+        XrSwapchainImageReleaseInfo releaseInfo = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+        OXR(xrReleaseSwapchainImage(scene->QuadSwapChain.Handle, &releaseInfo));
     }
+
+    scene->CreatedScene = true;
 }
 
     static void ovrScene_Destroy(ovrScene *scene) {
