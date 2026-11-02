@@ -1569,7 +1569,10 @@ ovrRenderer
         XrMatrix4x4f ViewMatrix[ovrMaxNumEyes];
         XrMatrix4x4f ProjectionMatrix[ovrMaxNumEyes];
     } ovrSceneMatrices;
-
+    static float g_robotX = 0.0f;
+    static float g_robotY = 0.0f;
+    static float g_robotZ = -2.0f;
+    static float g_robotYaw = 0.0f;
     static void ovrRenderer_RenderFrame(
             ovrRenderer *renderer,
             const ovrScene *scene,
@@ -1636,6 +1639,30 @@ ovrRenderer
                 GL(glBindVertexArray(scene->Box.VertexArrayObject));
                 GL(glDrawElements(GL_TRIANGLES, scene->Box.IndexCount, GL_UNSIGNED_SHORT, NULL));
             }
+            // --- ОТРИСОВКА РОБОТА ---
+            XrMatrix4x4f robotTrans;
+            XrMatrix4x4f_CreateTranslation(&robotTrans, g_robotX, g_robotY, g_robotZ);
+
+            XrVector3f yAxis = {0.0f, 1.0f, 0.0f};
+            XrQuaternionf robotQuat;
+            XrQuaternionf_CreateFromAxisAngle(&robotQuat, &yAxis, g_robotYaw);
+
+            XrMatrix4x4f robotRot;
+            XrMatrix4x4f_CreateFromQuaternion(&robotRot, &robotQuat);
+
+            XrMatrix4x4f robotScale;
+            XrMatrix4x4f_CreateScale(&robotScale, 0.15f, 0.08f, 0.35f);
+
+            XrMatrix4x4f robotModelTemp;
+            XrMatrix4x4f_Multiply(&robotModelTemp, &robotRot, &robotScale);
+            XrMatrix4x4f robotModel;
+            XrMatrix4x4f_Multiply(&robotModel, &robotTrans, &robotModelTemp);
+
+            glUniformMatrix4fv(
+                    scene->Program.UniformLocation[MODEL_MATRIX], 1, GL_FALSE, &robotModel.m[0]);
+            GL(glBindVertexArray(scene->Box.VertexArrayObject));
+            GL(glDrawElements(GL_TRIANGLES, scene->Box.IndexCount, GL_UNSIGNED_SHORT, NULL));
+            // ------------------------
             glUniformMatrix4fv(
                     scene->Program.UniformLocation[MODEL_MATRIX], 1, GL_FALSE, &modelMatrix.m[0]);
 
@@ -3169,20 +3196,39 @@ Native Activity
                 // The KHR simple profile doesn't have these actions, so the getters will fail
                 // and flood the log with errors.
                 if (useSimpleProfile == false) {
-                    XrActionStateFloat moveXState = GetActionStateFloat(moveOnXAction);
-                    XrActionStateFloat moveYState = GetActionStateFloat(moveOnYAction);
-                    if (moveXState.changedSinceLastSync) {
-                        appQuadPositionX = moveXState.currentState;
-                    }
-                    if (moveYState.changedSinceLastSync) {
-                        appQuadPositionY = moveYState.currentState;
-                    }
-
                     XrActionStateVector2f moveJoystickState =
                             GetActionStateVector2(moveOnJoystickAction);
-                    if (moveJoystickState.changedSinceLastSync) {
-                        appCylPositionX = moveJoystickState.currentState.x;
-                        appCylPositionY = moveJoystickState.currentState.y;
+
+                    if (moveJoystickState.isActive) {
+                        float stickX = moveJoystickState.currentState.x;
+                        float stickY = moveJoystickState.currentState.y;
+
+                        // Отсекаем мертвую зону стика
+                        const float deadzone = 0.15f;
+                        if (fabsf(stickX) < deadzone) stickX = 0.0f;
+                        if (fabsf(stickY) < deadzone) stickY = 0.0f;
+
+                        const float dt = 0.013f;
+                        const float linearSpeed = 1.2f;   // м/с
+                        const float angularSpeed = 2.0f;  // рад/с
+
+                        if (fabsf(stickX) > 0.35f && fabsf(stickY) < 0.25f) {
+                            stickY = 0.0f;
+                        }
+
+                        // 1. Поворот на месте (Yaw)
+                        // stickX > 0 (стик вправо) -> поворот по часовой стрелке (уменьшаем угол)
+                        g_robotYaw -= stickX * angularSpeed * dt;
+
+                        // 2. Движение строго вперед по вектору текущего угла
+                        // В OpenGL направление "вперёд" в локальных координатах — это -Z.
+                        // При угле 0: вектор направления (0, 0, -1)
+                        float forwardX = -sinf(g_robotYaw);
+                        float forwardZ = -cosf(g_robotYaw);
+
+                        float moveStep = stickY * linearSpeed * dt;
+                        g_robotX += forwardX * moveStep;
+                        g_robotZ += forwardZ * moveStep;
                     }
                 }
 
@@ -3226,7 +3272,7 @@ Native Activity
 
             appState.LayerCount = 0;
             memset(appState.Layers, 0, sizeof(ovrCompositorLayer_Union) * ovrMaxLayerCount);
-            bool shouldRenderWorldLayer = false;
+            bool shouldRenderWorldLayer = true;
             bool hasCubeMapBackground = appState.Scene.CubeMapSwapChain.Handle != XR_NULL_HANDLE;
 
             // Add a background Layer
@@ -3366,7 +3412,7 @@ Native Activity
                 quad_layer.size = size;
 
                 // Добавляем один общий слой для обоих глаз
-                appState.Layers[appState.LayerCount++].Quad = quad_layer;
+//                appState.Layers[appState.LayerCount++].Quad = quad_layer;
             }
 
             // Compose the layers for this frame.
