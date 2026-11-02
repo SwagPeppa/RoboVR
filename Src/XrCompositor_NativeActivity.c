@@ -1004,7 +1004,9 @@ static const char VERTEX_SHADER[] =
         "out vec4 fragmentColor;\n"
         "void main()\n"
         "{\n"
-        " gl_Position = viewProjectionMatrix * ( modelMatrix * vec4( vertexPosition, 1.0 ) );\n"
+        " vec4 clipPos = viewProjectionMatrix * ( modelMatrix * vec4( vertexPosition, 1.0 ) );\n"
+        " gl_Position = clipPos;\n"
+        " gl_PointSize = clamp(15.0 / clipPos.w, 3.0, 30.0);\n" // Перспективный масштаб точки
         " fragmentColor = vertexColor;\n"
         "}\n";
 
@@ -1330,6 +1332,9 @@ typedef struct {
     XrSwapchainImageOpenGLESKHR *QuadSwapChainImage;
 
     enum ovrBackgroundType BackGroundType;
+    GLuint PointCloudVBO;
+    GLuint PointCloudVAO;
+    int PointCloudCount;
 } ovrScene;
 
 static void ovrScene_Clear(ovrScene *scene) {
@@ -1359,7 +1364,7 @@ static void ovrScene_Clear(ovrScene *scene) {
     scene->QuadSwapChain.Height = 0;
     scene->QuadSwapChainImage = NULL;
 
-    scene->BackGroundType = BACKGROUND_EQUIRECT;
+    scene->BackGroundType = BACKGROUND_NONE;
 }
 
 static bool ovrScene_IsCreated(ovrScene *scene) {
@@ -1385,8 +1390,7 @@ static void ovrScene_DestroyVAOs(ovrScene *scene) {
 static void
 ovrScene_Create(AAssetManager *amgr, XrInstance instance, XrSession session, ovrScene *scene) {
     // =========================================================================
-    // 1. СТАРЫЙ 3D-МИР (Пол и кубы)
-    // На следующем шаге удалим его целиком.
+    // // 1. СТАРЫЙ 3D-МИР (Пол и кубы)
     // =========================================================================
     {
         ovrProgram_Create(&scene->Program, VERTEX_SHADER, FRAGMENT_SHADER);
@@ -1394,6 +1398,39 @@ ovrScene_Create(AAssetManager *amgr, XrInstance instance, XrSession session, ovr
         ovrGeometry_CreateBox(&scene->Box);
 
         ovrScene_CreateVAOs(scene);
+
+        // --- ИНИЦИАЛИЗАЦИЯ ТЕСТОВОГО ОБЛАКА ТОЧЕК ---
+        #define NUM_TEST_POINTS 500
+        scene->PointCloudCount = NUM_TEST_POINTS;
+        float points[NUM_TEST_POINTS * 3];
+
+        for (int i = 0; i < NUM_TEST_POINTS; i++) {
+            // X: разброс влево-вправо от -1.5 до +1.5 м
+            points[i * 3 + 0] = ((float)rand() / RAND_MAX - 0.5f) * 3.0f;
+            // Y: высота над полом от 0.3 до 1.5 м (на уровне взгляда и корпуса)
+            points[i * 3 + 1] = 0.3f + ((float)rand() / RAND_MAX) * 1.2f;
+            // Z: глубина впереди сцены от -2.0 до -5.0 м
+            points[i * 3 + 2] = -2.0f - ((float)rand() / RAND_MAX) * 3.0f;
+        }
+
+        GL(glGenVertexArrays(1, &scene->PointCloudVAO));
+        GL(glBindVertexArray(scene->PointCloudVAO));
+
+        GL(glGenBuffers(1, &scene->PointCloudVBO));
+        GL(glBindBuffer(GL_ARRAY_BUFFER, scene->PointCloudVBO));
+        GL(glBufferData(GL_ARRAY_BUFFER, sizeof(points), points, GL_STATIC_DRAW));
+
+        // Включаем ТОЛЬКО позицию (атрибут 0)
+        GL(glEnableVertexAttribArray(VERTEX_ATTRIBUTE_LOCATION_POSITION));
+        GL(glVertexAttribPointer(VERTEX_ATTRIBUTE_LOCATION_POSITION, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0));
+
+        // Принудительно отключаем остальные слоты атрибутов для этого VAO
+        GL(glDisableVertexAttribArray(VERTEX_ATTRIBUTE_LOCATION_COLOR));
+        GL(glDisableVertexAttribArray(VERTEX_ATTRIBUTE_LOCATION_UV));
+
+        GL(glBindBuffer(GL_ARRAY_BUFFER, 0));
+        GL(glBindVertexArray(0));
+        // ----------------------------------------------
     }
 
     // =========================================================================
@@ -1522,6 +1559,8 @@ ovrScene_Create(AAssetManager *amgr, XrInstance instance, XrSession session, ovr
         free(scene->QuadSwapChainImage);
 
         scene->CreatedScene = false;
+        GL(glDeleteBuffers(1, &scene->PointCloudVBO));
+        GL(glDeleteVertexArrays(1, &scene->PointCloudVAO));
     }
 
 /*
@@ -1597,29 +1636,32 @@ ovrRenderer
             XrMatrix4x4f_CreateIdentity(&modelMatrix);
             glUniformMatrix4fv(
                     scene->Program.UniformLocation[MODEL_MATRIX], 1, GL_FALSE, &modelMatrix.m[0]);
+
             XrMatrix4x4f viewProjMatrix;
             XrMatrix4x4f_Multiply(
                     &viewProjMatrix,
                     &sceneMatrices->ProjectionMatrix[eye],
                     &sceneMatrices->ViewMatrix[eye]);
             glUniformMatrix4fv(
-                    scene->Program.UniformLocation[VIEW_PROJ_MATRIX], 1, GL_FALSE,
-                    &viewProjMatrix.m[0]);
+                    scene->Program.UniformLocation[VIEW_PROJ_MATRIX], 1, GL_FALSE, &viewProjMatrix.m[0]);
 
             GL(glEnable(GL_SCISSOR_TEST));
             GL(glDepthMask(GL_TRUE));
             GL(glEnable(GL_DEPTH_TEST));
             GL(glDepthFunc(GL_LEQUAL));
             GL(glDisable(GL_CULL_FACE));
-            // GL( glCullFace( GL_BACK ) );
             GL(glViewport(0, 0, frameBuffer->Width, frameBuffer->Height));
             GL(glScissor(0, 0, frameBuffer->Width, frameBuffer->Height));
-            GL(glClearColor(0.0f, 0.0f, 0.0f, clearAlpha));
-            GL(glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
-            GL(glBindVertexArray(scene->GroundPlane.VertexArrayObject));
-            GL(glDrawElements(GL_TRIANGLES, scene->GroundPlane.IndexCount, GL_UNSIGNED_SHORT,
-                              NULL));
 
+            // ЕДИНСТВЕННЫЙ ВЫЗОВ ОЧИСТКИ: задаем светлый цвет фона (серый/белый)
+            GL(glClearColor(0.85f, 0.85f, 0.85f, 1.0f));
+            GL(glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
+
+            // Отрисовка пола
+            GL(glBindVertexArray(scene->GroundPlane.VertexArrayObject));
+            GL(glDrawElements(GL_TRIANGLES, scene->GroundPlane.IndexCount, GL_UNSIGNED_SHORT, NULL));
+
+            // Отрисовка контроллеров
             for (int i = 0; i < 4; i++) {
                 if (scene->TrackedController[i].Active == false) {
                     continue;
@@ -1639,6 +1681,7 @@ ovrRenderer
                 GL(glBindVertexArray(scene->Box.VertexArrayObject));
                 GL(glDrawElements(GL_TRIANGLES, scene->Box.IndexCount, GL_UNSIGNED_SHORT, NULL));
             }
+
             // --- ОТРИСОВКА РОБОТА ---
             XrMatrix4x4f robotTrans;
             XrMatrix4x4f_CreateTranslation(&robotTrans, g_robotX, g_robotY, g_robotZ);
@@ -1662,15 +1705,22 @@ ovrRenderer
                     scene->Program.UniformLocation[MODEL_MATRIX], 1, GL_FALSE, &robotModel.m[0]);
             GL(glBindVertexArray(scene->Box.VertexArrayObject));
             GL(glDrawElements(GL_TRIANGLES, scene->Box.IndexCount, GL_UNSIGNED_SHORT, NULL));
-            // ------------------------
+
+            // --- ОТРИСОВКА ОБЛАКА ТОЧЕК ---
+            XrMatrix4x4f identityModel;
+            XrMatrix4x4f_CreateIdentity(&identityModel);
             glUniformMatrix4fv(
-                    scene->Program.UniformLocation[MODEL_MATRIX], 1, GL_FALSE, &modelMatrix.m[0]);
+                    scene->Program.UniformLocation[MODEL_MATRIX], 1, GL_FALSE, &identityModel.m[0]);
+
+            glVertexAttrib4f(VERTEX_ATTRIBUTE_LOCATION_COLOR, 0.0f, 0.8f, 0.2f, 1.0f);
+
+            GL(glBindVertexArray(scene->PointCloudVAO));
+            GL(glDrawArrays(GL_POINTS, 0, scene->PointCloudCount));
 
             GL(glBindVertexArray(0));
             GL(glUseProgram(0));
 
             ovrFramebuffer_Resolve(frameBuffer);
-
             ovrFramebuffer_Release(frameBuffer);
         }
 
