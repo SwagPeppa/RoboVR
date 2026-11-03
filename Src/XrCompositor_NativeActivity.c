@@ -997,16 +997,18 @@ static void ovrProgram_Destroy(ovrProgram *program) {
 
 static const char VERTEX_SHADER[] =
         "#version 300 es\n"
-        "in vec3 vertexPosition;\n"
+        "in vec4 vertexPosition;\n"
         "in vec4 vertexColor;\n"
         "uniform mat4 viewProjectionMatrix;\n"
         "uniform mat4 modelMatrix;\n"
         "out vec4 fragmentColor;\n"
         "void main()\n"
         "{\n"
-        " vec4 clipPos = viewProjectionMatrix * ( modelMatrix * vec4( vertexPosition, 1.0 ) );\n"
+        // Принудительно задаем W=1.0, защищаясь от битого VBO
+        " vec4 realPos = vec4(vertexPosition.xyz, 1.0);\n"
+        " vec4 clipPos = viewProjectionMatrix * ( modelMatrix * realPos );\n"
         " gl_Position = clipPos;\n"
-        " gl_PointSize = clamp(15.0 / clipPos.w, 3.0, 30.0);\n" // Перспективный масштаб точки
+        " gl_PointSize = clamp(20.0 / clipPos.w, 2.0, 32.0);\n"
         " fragmentColor = vertexColor;\n"
         "}\n";
 
@@ -1332,9 +1334,7 @@ typedef struct {
     XrSwapchainImageOpenGLESKHR *QuadSwapChainImage;
 
     enum ovrBackgroundType BackGroundType;
-    GLuint PointCloudVBO;
-    GLuint PointCloudVAO;
-    int PointCloudCount;
+    ovrGeometry PointCloud;
 } ovrScene;
 
 static void ovrScene_Clear(ovrScene *scene) {
@@ -1343,6 +1343,7 @@ static void ovrScene_Clear(ovrScene *scene) {
     ovrProgram_Clear(&scene->Program);
     ovrGeometry_Clear(&scene->GroundPlane);
     ovrGeometry_Clear(&scene->Box);
+    ovrGeometry_Clear(&scene->PointCloud);
     for (int i = 0; i < 4; i++) {
         ovrTrackedController_Clear(&scene->TrackedController[i]);
     }
@@ -1375,6 +1376,7 @@ static void ovrScene_CreateVAOs(ovrScene *scene) {
     if (!scene->CreatedVAOs) {
         ovrGeometry_CreateVAO(&scene->GroundPlane);
         ovrGeometry_CreateVAO(&scene->Box);
+        ovrGeometry_CreateVAO(&scene->PointCloud);
         scene->CreatedVAOs = true;
     }
 }
@@ -1383,6 +1385,7 @@ static void ovrScene_DestroyVAOs(ovrScene *scene) {
     if (scene->CreatedVAOs) {
         ovrGeometry_DestroyVAO(&scene->GroundPlane);
         ovrGeometry_DestroyVAO(&scene->Box);
+        ovrGeometry_DestroyVAO(&scene->PointCloud);
         scene->CreatedVAOs = false;
     }
 }
@@ -1397,40 +1400,52 @@ ovrScene_Create(AAssetManager *amgr, XrInstance instance, XrSession session, ovr
         ovrGeometry_CreateGroundPlane(&scene->GroundPlane);
         ovrGeometry_CreateBox(&scene->Box);
 
-        ovrScene_CreateVAOs(scene);
+        // --- СОЗДАЕМ ОБЛАКО ТОЧЕК КАК РОДНОЙ OVR_GEOMETRY ---
+#define NUM_TEST_POINTS 500
+        typedef struct {
+            float positions[NUM_TEST_POINTS][4];
+            unsigned char colors[NUM_TEST_POINTS][4];
+        } ovrPointCloudVertices;
 
-        // --- ИНИЦИАЛИЗАЦИЯ ТЕСТОВОГО ОБЛАКА ТОЧЕК ---
-        #define NUM_TEST_POINTS 500
-        scene->PointCloudCount = NUM_TEST_POINTS;
-        float points[NUM_TEST_POINTS * 3];
-
+        ovrPointCloudVertices pcVertices;
         for (int i = 0; i < NUM_TEST_POINTS; i++) {
-            // X: разброс влево-вправо от -1.5 до +1.5 м
-            points[i * 3 + 0] = ((float)rand() / RAND_MAX - 0.5f) * 3.0f;
-            // Y: высота над полом от 0.3 до 1.5 м (на уровне взгляда и корпуса)
-            points[i * 3 + 1] = 0.3f + ((float)rand() / RAND_MAX) * 1.2f;
-            // Z: глубина впереди сцены от -2.0 до -5.0 м
-            points[i * 3 + 2] = -2.0f - ((float)rand() / RAND_MAX) * 3.0f;
+            pcVertices.positions[i][0] = ((float)rand() / (float)RAND_MAX - 0.5f) * 3.0f; // X
+            pcVertices.positions[i][1] = 0.2f + ((float)rand() / (float)RAND_MAX) * 1.5f; // Y
+            pcVertices.positions[i][2] = -1.5f - ((float)rand() / (float)RAND_MAX) * 3.0f; // Z
+            pcVertices.positions[i][3] = 1.0f;                                      // W
+
+            pcVertices.colors[i][0] = 0;   // R
+            pcVertices.colors[i][1] = 255; // G (зелёный)
+            pcVertices.colors[i][2] = 50;  // B
+            pcVertices.colors[i][3] = 255; // A
         }
 
-        GL(glGenVertexArrays(1, &scene->PointCloudVAO));
-        GL(glBindVertexArray(scene->PointCloudVAO));
+        ovrGeometry *pc = &scene->PointCloud;
+        ovrGeometry_Clear(pc);
+        pc->VertexCount = NUM_TEST_POINTS;
+        pc->IndexCount = 0;
 
-        GL(glGenBuffers(1, &scene->PointCloudVBO));
-        GL(glBindBuffer(GL_ARRAY_BUFFER, scene->PointCloudVBO));
-        GL(glBufferData(GL_ARRAY_BUFFER, sizeof(points), points, GL_STATIC_DRAW));
+        pc->VertexAttribs[0].Index = VERTEX_ATTRIBUTE_LOCATION_POSITION;
+        pc->VertexAttribs[0].Size = 4;
+        pc->VertexAttribs[0].Type = GL_FLOAT;
+        pc->VertexAttribs[0].Normalized = false;
+        pc->VertexAttribs[0].Stride = sizeof(pcVertices.positions[0]);
+        pc->VertexAttribs[0].Pointer = (const GLvoid *)offsetof(ovrPointCloudVertices, positions);
 
-        // Включаем ТОЛЬКО позицию (атрибут 0)
-        GL(glEnableVertexAttribArray(VERTEX_ATTRIBUTE_LOCATION_POSITION));
-        GL(glVertexAttribPointer(VERTEX_ATTRIBUTE_LOCATION_POSITION, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0));
+        pc->VertexAttribs[1].Index = VERTEX_ATTRIBUTE_LOCATION_COLOR;
+        pc->VertexAttribs[1].Size = 4;
+        pc->VertexAttribs[1].Type = GL_UNSIGNED_BYTE;
+        pc->VertexAttribs[1].Normalized = true;
+        pc->VertexAttribs[1].Stride = sizeof(pcVertices.colors[0]);
+        pc->VertexAttribs[1].Pointer = (const GLvoid *)offsetof(ovrPointCloudVertices, colors);
 
-        // Принудительно отключаем остальные слоты атрибутов для этого VAO
-        GL(glDisableVertexAttribArray(VERTEX_ATTRIBUTE_LOCATION_COLOR));
-        GL(glDisableVertexAttribArray(VERTEX_ATTRIBUTE_LOCATION_UV));
-
+        GL(glGenBuffers(1, &pc->VertexBuffer));
+        GL(glBindBuffer(GL_ARRAY_BUFFER, pc->VertexBuffer));
+        GL(glBufferData(GL_ARRAY_BUFFER, sizeof(pcVertices), &pcVertices, GL_DYNAMIC_DRAW));
         GL(glBindBuffer(GL_ARRAY_BUFFER, 0));
-        GL(glBindVertexArray(0));
-        // ----------------------------------------------
+
+        // Вызываем создание всех VAO (включая PointCloud!)
+        ovrScene_CreateVAOs(scene);
     }
 
     // =========================================================================
@@ -1558,9 +1573,8 @@ ovrScene_Create(AAssetManager *amgr, XrInstance instance, XrSession session, ovr
         OXR(xrDestroySwapchain(scene->QuadSwapChain.Handle));
         free(scene->QuadSwapChainImage);
 
+        ovrGeometry_Destroy(&scene->PointCloud);
         scene->CreatedScene = false;
-        GL(glDeleteBuffers(1, &scene->PointCloudVBO));
-        GL(glDeleteVertexArrays(1, &scene->PointCloudVAO));
     }
 
 /*
@@ -1661,6 +1675,10 @@ ovrRenderer
             GL(glBindVertexArray(scene->GroundPlane.VertexArrayObject));
             GL(glDrawElements(GL_TRIANGLES, scene->GroundPlane.IndexCount, GL_UNSIGNED_SHORT, NULL));
 
+            // Отрисовка облака точек (на той же матрице мира, что и пол!)
+            GL(glBindVertexArray(scene->PointCloud.VertexArrayObject));
+            GL(glDrawArrays(GL_POINTS, 0, scene->PointCloud.VertexCount));
+
             // Отрисовка контроллеров
             for (int i = 0; i < 4; i++) {
                 if (scene->TrackedController[i].Active == false) {
@@ -1705,20 +1723,6 @@ ovrRenderer
                     scene->Program.UniformLocation[MODEL_MATRIX], 1, GL_FALSE, &robotModel.m[0]);
             GL(glBindVertexArray(scene->Box.VertexArrayObject));
             GL(glDrawElements(GL_TRIANGLES, scene->Box.IndexCount, GL_UNSIGNED_SHORT, NULL));
-
-            // --- ОТРИСОВКА ОБЛАКА ТОЧЕК ---
-            XrMatrix4x4f identityModel;
-            XrMatrix4x4f_CreateIdentity(&identityModel);
-            glUniformMatrix4fv(
-                    scene->Program.UniformLocation[MODEL_MATRIX], 1, GL_FALSE, &identityModel.m[0]);
-
-            glVertexAttrib4f(VERTEX_ATTRIBUTE_LOCATION_COLOR, 0.0f, 0.8f, 0.2f, 1.0f);
-
-            GL(glBindVertexArray(scene->PointCloudVAO));
-            GL(glDrawArrays(GL_POINTS, 0, scene->PointCloudCount));
-
-            GL(glBindVertexArray(0));
-            GL(glUseProgram(0));
 
             ovrFramebuffer_Resolve(frameBuffer);
             ovrFramebuffer_Release(frameBuffer);
