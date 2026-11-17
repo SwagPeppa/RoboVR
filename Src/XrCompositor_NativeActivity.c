@@ -46,6 +46,11 @@ Authors   :
 #include <GLES3/gl3.h>
 #include <GLES3/gl3ext.h>
 #include <android/asset_manager.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <errno.h>
 
 #define STB_IMAGE_IMPLEMENTATION
 
@@ -121,6 +126,178 @@ typedef void(GL_APIENTRY *PFNGLFRAMEBUFFERTEXTURE2DMULTISAMPLEEXTPROC)(
 #define ALOGW(...) __android_log_print(ANDROID_LOG_WARN, OVR_LOG_TAG, __VA_ARGS__)
 #define ALOGV(...) __android_log_print(ANDROID_LOG_VERBOSE, OVR_LOG_TAG, __VA_ARGS__)
 #define ALOGD(...) __android_log_print(ANDROID_LOG_DEBUG, OVR_LOG_TAG, __VA_ARGS__)
+static bool g_arMode = true;
+
+// ПОТОКОВОЕ ОБЛАКО ТОЧЕК (UDP STREAMING)
+
+#define MAX_CLOUD_POINTS 40000
+#define PC_MAGIC 0x50434C44 // "PCLD"
+
+#pragma pack(push, 1)
+typedef struct {
+    uint32_t magic;
+    uint32_t frame_id;
+    uint16_t chunk_idx;
+    uint16_t total_chunks;
+    uint16_t points_in_chunk;
+    uint16_t total_points;
+} PointCloudChunkHeader;
+
+typedef struct {
+    float x, y, z;
+    uint8_t r, g, b, a;
+} NetPoint; // 16 байт на точку
+#pragma pack(pop)
+
+typedef struct {
+    float positions[MAX_CLOUD_POINTS][4];
+    unsigned char colors[MAX_CLOUD_POINTS][4];
+} ovrPointCloudVertices;
+
+static ovrPointCloudVertices g_pcStaging;
+static int g_pcStagingCount = 0;
+static bool g_pcDirty = false;
+static pthread_mutex_t g_pcMutex = PTHREAD_MUTEX_INITIALIZER;
+
+// СЕТЕВОЙ МОДУЛЬ (UDP TELEMETRY TX/RX + TCP COMMANDS)
+
+#define SERVER_IP "192.168.0.105" // <--- Айпи компа!
+#define UDP_PORT 5005
+#define TCP_PORT 5006
+
+#pragma pack(push, 1)
+typedef struct {
+    float pos_x, pos_y, pos_z;
+    float quat_x, quat_y, quat_z, quat_w;
+    float stick_x, stick_y;
+} VrTelemetryPacket;
+#pragma pack(pop)
+
+static VrTelemetryPacket g_netTelemetry = {0};
+static pthread_mutex_t g_netMutex = PTHREAD_MUTEX_INITIALIZER;
+static bool g_netRunning = false;
+
+static void* NetworkThreadFunc(void* arg) {
+    // 1. Создаём UDP-сокет (файловый дескриптор для дейтаграмм)
+    int udpSock = socket(AF_INET, SOCK_DGRAM, 0);
+    if (udpSock < 0) {
+        ALOGE("NET: Не удалось создать UDP сокет: %s", strerror(errno));
+        return NULL;
+    }
+
+    // Переводим UDP-сокет в неблокирующий режим для приёма (RX)
+    int flags = fcntl(udpSock, F_GETFL, 0);
+    fcntl(udpSock, F_SETFL, flags | O_NONBLOCK);
+
+    struct sockaddr_in serverAddr;
+    memset(&serverAddr, 0, sizeof(serverAddr));
+    serverAddr.sin_family = AF_INET;
+    serverAddr.sin_port = htons(UDP_PORT);
+    inet_pton(AF_INET, SERVER_IP, &serverAddr.sin_addr);
+
+    // 2. Создаём TCP-сокет (надёжный канал для команд)
+    int tcpSock = socket(AF_INET, SOCK_STREAM, 0);
+    bool tcpConnected = false;
+    if (tcpSock >= 0) {
+        struct sockaddr_in tcpAddr = serverAddr;
+        tcpAddr.sin_port = htons(TCP_PORT);
+        struct timeval tv = {1, 0}; // Таймаут подключения 1 сек, чтобы не зависнуть
+        setsockopt(tcpSock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        if (connect(tcpSock, (struct sockaddr*)&tcpAddr, sizeof(tcpAddr)) == 0) {
+            tcpConnected = true;
+            const char* hello = "HELLO_FROM_META_QUEST\n";
+            send(tcpSock, hello, strlen(hello), 0);
+            fcntl(tcpSock, F_SETFL, O_NONBLOCK);
+            ALOGD("NET: TCP подключен к %s:%d", SERVER_IP, TCP_PORT);
+        } else {
+            ALOGW("NET: TCP не подключился (работаем только по UDP)");
+            close(tcpSock);
+            tcpSock = -1;
+        }
+    }
+
+    uint8_t rxBuf[4096];
+
+    while (g_netRunning) {
+        // --- TX: Забираем фишку дилера (мьютекс), копируем телеметрию и шлём по UDP ---
+        VrTelemetryPacket pktCopy;
+        pthread_mutex_lock(&g_netMutex);
+        pktCopy = g_netTelemetry;
+        pthread_mutex_unlock(&g_netMutex);
+
+        sendto(udpSock, &pktCopy, sizeof(pktCopy), 0,
+               (struct sockaddr*)&serverAddr, sizeof(serverAddr));
+
+        // --- RX: Проверяем входящие UDP-пакеты (тестовые и облако точек) ---
+        while (true) {
+            struct sockaddr_in fromAddr;
+            socklen_t fromLen = sizeof(fromAddr);
+            ssize_t n = recvfrom(udpSock, rxBuf, sizeof(rxBuf), 0,
+                                 (struct sockaddr*)&fromAddr, &fromLen);
+            if (n <= 0) break; // Очередь пакетов пуста, выходим из while
+
+            if (n == 12) {
+                float* f = (float*)rxBuf;
+                ALOGD("NET UDP RX TEST: [%.2f, %.2f, %.2f]", f[0], f[1], f[2]);
+            } else if (n >= (ssize_t)sizeof(PointCloudChunkHeader)) {
+                PointCloudChunkHeader* hdr = (PointCloudChunkHeader*)rxBuf;
+                if (hdr->magic == PC_MAGIC) {
+                    size_t expectedBytes = sizeof(PointCloudChunkHeader) + hdr->points_in_chunk * sizeof(NetPoint);
+                    if ((size_t)n >= expectedBytes) {
+                        NetPoint* pts = (NetPoint*)(rxBuf + sizeof(PointCloudChunkHeader));
+                        int startIdx = hdr->chunk_idx * 64; // Чанки по 64 точки
+
+                        pthread_mutex_lock(&g_pcMutex);
+                        for (int i = 0; i < hdr->points_in_chunk; i++) {
+                            int idx = startIdx + i;
+                            if (idx >= MAX_CLOUD_POINTS) break;
+                            g_pcStaging.positions[idx][0] = pts[i].x;
+                            g_pcStaging.positions[idx][1] = pts[i].y;
+                            g_pcStaging.positions[idx][2] = pts[i].z;
+                            g_pcStaging.positions[idx][3] = 1.0f;
+
+                            g_pcStaging.colors[idx][0] = pts[i].r;
+                            g_pcStaging.colors[idx][1] = pts[i].g;
+                            g_pcStaging.colors[idx][2] = pts[i].b;
+                            g_pcStaging.colors[idx][3] = pts[i].a;
+                        }
+                        if (hdr->total_points <= MAX_CLOUD_POINTS) {
+                            g_pcStagingCount = hdr->total_points;
+                        }
+                        // Когда пришёл последний кусок (или каждые несколько кусков) — помечаем буфер для GPU
+                        if (hdr->chunk_idx == hdr->total_chunks - 1) {
+                            g_pcDirty = true;
+                        }
+                        pthread_mutex_unlock(&g_pcMutex);
+                    }
+                }
+            }
+        }
+
+        // --- RX: Проверяем входящие TCP-команды ---
+        if (tcpConnected && tcpSock >= 0) {
+            ssize_t tn = recv(tcpSock, rxBuf, sizeof(rxBuf) - 1, 0);
+            if (tn > 0) {
+                rxBuf[tn] = '\0';
+                ALOGD("NET TCP RX команда: %s", (char*)rxBuf);
+                if (strstr((char*)rxBuf, "CMD:TOGGLE_AR") != NULL) {
+                    g_arMode = !g_arMode;
+                    ALOGD("NET: Режим переключён с сервера -> %s", g_arMode ? "AR" : "VR");
+                }
+            } else if (tn == 0) {
+                ALOGW("NET: Сервер закрыл TCP соединение");
+                close(tcpSock);
+                tcpConnected = false;
+            }
+        }
+
+        usleep(20000); // Пауза 20 мс -> ~50 пакетов в секунду
+    }
+
+    if (tcpSock >= 0) close(tcpSock);
+    close(udpSock);
+    return NULL;
+}
 
 static const int CPU_LEVEL = 2;
 static const int GPU_LEVEL = 3;
@@ -132,6 +309,7 @@ typedef union {
     XrCompositionLayerCylinderKHR Cylinder;
     XrCompositionLayerCubeKHR Cube;
     XrCompositionLayerEquirect2KHR Equirect2;
+    XrCompositionLayerPassthroughFB Passthrough;
 } ovrCompositorLayer_Union;
 
 enum {
@@ -1008,7 +1186,7 @@ static const char VERTEX_SHADER[] =
         " vec4 realPos = vec4(vertexPosition.xyz, 1.0);\n"
         " vec4 clipPos = viewProjectionMatrix * ( modelMatrix * realPos );\n"
         " gl_Position = clipPos;\n"
-        " gl_PointSize = clamp(20.0 / clipPos.w, 2.0, 32.0);\n"
+        " gl_PointSize = clamp(5.0 / clipPos.w, 1.5, 6.0);\n"
         " fragmentColor = vertexColor;\n"
         "}\n";
 
@@ -1401,28 +1579,26 @@ ovrScene_Create(AAssetManager *amgr, XrInstance instance, XrSession session, ovr
         ovrGeometry_CreateBox(&scene->Box);
 
         // --- СОЗДАЕМ ОБЛАКО ТОЧЕК КАК РОДНОЙ OVR_GEOMETRY ---
-#define NUM_TEST_POINTS 500
-        typedef struct {
-            float positions[NUM_TEST_POINTS][4];
-            unsigned char colors[NUM_TEST_POINTS][4];
-        } ovrPointCloudVertices;
+        static ovrPointCloudVertices pcVertices; // static, чтобы не забить стек!
+        memset(&pcVertices, 0, sizeof(pcVertices));
 
-        ovrPointCloudVertices pcVertices;
-        for (int i = 0; i < NUM_TEST_POINTS; i++) {
-            pcVertices.positions[i][0] = ((float)rand() / (float)RAND_MAX - 0.5f) * 3.0f; // X
-            pcVertices.positions[i][1] = 0.2f + ((float)rand() / (float)RAND_MAX) * 1.5f; // Y
-            pcVertices.positions[i][2] = -1.5f - ((float)rand() / (float)RAND_MAX) * 3.0f; // Z
-            pcVertices.positions[i][3] = 1.0f;                                      // W
+        // Стартовые 500 тестовых точек до прихода первого скана с ПК
+        int initialPoints = 500;
+        for (int i = 0; i < initialPoints; i++) {
+            pcVertices.positions[i][0] = ((float)rand() / (float)RAND_MAX - 0.5f) * 3.0f;
+            pcVertices.positions[i][1] = 0.2f + ((float)rand() / (float)RAND_MAX) * 1.5f;
+            pcVertices.positions[i][2] = -1.5f - ((float)rand() / (float)RAND_MAX) * 3.0f;
+            pcVertices.positions[i][3] = 1.0f;
 
-            pcVertices.colors[i][0] = 0;   // R
-            pcVertices.colors[i][1] = 255; // G (зелёный)
-            pcVertices.colors[i][2] = 50;  // B
-            pcVertices.colors[i][3] = 255; // A
+            pcVertices.colors[i][0] = 0;
+            pcVertices.colors[i][1] = 255;
+            pcVertices.colors[i][2] = 50;
+            pcVertices.colors[i][3] = 255;
         }
 
         ovrGeometry *pc = &scene->PointCloud;
         ovrGeometry_Clear(pc);
-        pc->VertexCount = NUM_TEST_POINTS;
+        pc->VertexCount = initialPoints;
         pc->IndexCount = 0;
 
         pc->VertexAttribs[0].Index = VERTEX_ATTRIBUTE_LOCATION_POSITION;
@@ -1441,7 +1617,7 @@ ovrScene_Create(AAssetManager *amgr, XrInstance instance, XrSession session, ovr
 
         GL(glGenBuffers(1, &pc->VertexBuffer));
         GL(glBindBuffer(GL_ARRAY_BUFFER, pc->VertexBuffer));
-        GL(glBufferData(GL_ARRAY_BUFFER, sizeof(pcVertices), &pcVertices, GL_DYNAMIC_DRAW));
+        GL(glBufferData(GL_ARRAY_BUFFER, sizeof(ovrPointCloudVertices), &pcVertices, GL_DYNAMIC_DRAW));
         GL(glBindBuffer(GL_ARRAY_BUFFER, 0));
 
         // Вызываем создание всех VAO (включая PointCloud!)
@@ -1667,13 +1843,19 @@ ovrRenderer
             GL(glViewport(0, 0, frameBuffer->Width, frameBuffer->Height));
             GL(glScissor(0, 0, frameBuffer->Width, frameBuffer->Height));
 
-            // ЕДИНСТВЕННЫЙ ВЫЗОВ ОЧИСТКИ: задаем светлый цвет фона (серый/белый)
-            GL(glClearColor(0.85f, 0.85f, 0.85f, 1.0f));
+            if (g_arMode) {
+                GL(glClearColor(0.0f, 0.0f, 0.0f, 0.0f)); // Прозрачный фон для AR
+            } else {
+                GL(glClearColor(0.85f, 0.85f, 0.85f, 1.0f)); // Серый фон для VR
+            }
             GL(glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
 
             // Отрисовка пола
-            GL(glBindVertexArray(scene->GroundPlane.VertexArrayObject));
-            GL(glDrawElements(GL_TRIANGLES, scene->GroundPlane.IndexCount, GL_UNSIGNED_SHORT, NULL));
+            if (!g_arMode) {
+                GL(glBindVertexArray(scene->GroundPlane.VertexArrayObject));
+                GL(glDrawElements(GL_TRIANGLES, scene->GroundPlane.IndexCount, GL_UNSIGNED_SHORT,
+                                  NULL));
+            }
 
             // Отрисовка облака точек (на той же матрице мира, что и пол!)
             GL(glBindVertexArray(scene->PointCloud.VertexArrayObject));
@@ -1804,6 +1986,8 @@ ovrApp
         XrSpace StageSpace;
         XrSpace FakeStageSpace;
         XrSpace CurrentSpace;
+        XrPassthroughFB PassthroughHandle;
+        XrPassthroughLayerFB PassthroughLayer;
         bool SessionActive;
 
         ovrScene Scene;
@@ -2312,7 +2496,8 @@ Native Activity
                 XR_FB_SWAPCHAIN_UPDATE_STATE_EXTENSION_NAME,
                 XR_FB_SWAPCHAIN_UPDATE_STATE_OPENGL_ES_EXTENSION_NAME,
                 XR_FB_FOVEATION_EXTENSION_NAME,
-                XR_FB_FOVEATION_CONFIGURATION_EXTENSION_NAME};
+                XR_FB_FOVEATION_CONFIGURATION_EXTENSION_NAME,
+                XR_FB_PASSTHROUGH_EXTENSION_NAME};
         const uint32_t numRequiredExtensions =
                 sizeof(requiredExtensionNames) / sizeof(requiredExtensionNames[0]);
 
@@ -2477,6 +2662,35 @@ Native Activity
             ALOGE("Failed to create XR session: %d.", initResult);
             exit(1);
         }
+    // Инициализация Passthrough (AR-режим)
+    PFN_xrCreatePassthroughFB pfnCreatePassthroughFB = NULL;
+    PFN_xrPassthroughStartFB pfnPassthroughStartFB = NULL;
+    PFN_xrCreatePassthroughLayerFB pfnCreatePassthroughLayerFB = NULL;
+    PFN_xrPassthroughLayerResumeFB pfnPassthroughLayerResumeFB = NULL;
+
+    xrGetInstanceProcAddr(appState.Instance, "xrCreatePassthroughFB", (PFN_xrVoidFunction*)&pfnCreatePassthroughFB);
+    xrGetInstanceProcAddr(appState.Instance, "xrPassthroughStartFB", (PFN_xrVoidFunction*)&pfnPassthroughStartFB);
+    xrGetInstanceProcAddr(appState.Instance, "xrCreatePassthroughLayerFB", (PFN_xrVoidFunction*)&pfnCreatePassthroughLayerFB);
+    xrGetInstanceProcAddr(appState.Instance, "xrPassthroughLayerResumeFB", (PFN_xrVoidFunction*)&pfnPassthroughLayerResumeFB);
+
+    appState.PassthroughHandle = XR_NULL_HANDLE;
+    appState.PassthroughLayer = XR_NULL_HANDLE;
+
+    if (pfnCreatePassthroughFB && pfnPassthroughStartFB && pfnCreatePassthroughLayerFB && pfnPassthroughLayerResumeFB) {
+        XrPassthroughCreateInfoFB ptci = {XR_TYPE_PASSTHROUGH_CREATE_INFO_FB};
+        ptci.flags = 0; // Не запускаем до создания слоя
+        if (XR_SUCCESS == pfnCreatePassthroughFB(appState.Session, &ptci, &appState.PassthroughHandle)) {
+            XrPassthroughLayerCreateInfoFB lci = {XR_TYPE_PASSTHROUGH_LAYER_CREATE_INFO_FB};
+            lci.passthrough = appState.PassthroughHandle;
+            lci.purpose = XR_PASSTHROUGH_LAYER_PURPOSE_PROJECTED_FB; // <--- ВОТ ЭТО КРИТИЧНО!
+            lci.flags = 0;
+            if (XR_SUCCESS == pfnCreatePassthroughLayerFB(appState.Session, &lci, &appState.PassthroughLayer)) {
+                pfnPassthroughStartFB(appState.PassthroughHandle);
+                pfnPassthroughLayerResumeFB(appState.PassthroughLayer);
+                ALOGD("AR: Passthrough успешно запущен!");
+            }
+        }
+    }
 
         // App only supports the primary stereo view config.
         const XrViewConfigurationType supportedViewConfigType =
@@ -3040,6 +3254,9 @@ Native Activity
         app->onAppCmd = app_handle_cmd;
 
         bool stageBoundsDirty = true;
+        g_netRunning = true;
+        pthread_t netThread;
+        pthread_create(&netThread, NULL, NetworkThreadFunc, NULL);
 
         // App-specific input
         float appQuadPositionX = 0.0f;
@@ -3285,7 +3502,31 @@ Native Activity
                         g_robotZ += forwardZ * moveStep;
                     }
                 }
-
+                // Передаём свежие данные головы и стиков в сетевой поток под мьютексом
+                pthread_mutex_lock(&g_netMutex);
+                g_netTelemetry.pos_x = xfStageFromHead.position.x;
+                g_netTelemetry.pos_y = xfStageFromHead.position.y;
+                g_netTelemetry.pos_z = xfStageFromHead.position.z;
+                g_netTelemetry.quat_x = xfStageFromHead.orientation.x;
+                g_netTelemetry.quat_y = xfStageFromHead.orientation.y;
+                g_netTelemetry.quat_z = xfStageFromHead.orientation.z;
+                g_netTelemetry.quat_w = xfStageFromHead.orientation.w;
+                if (useSimpleProfile == false) {
+                    XrActionStateVector2f js = GetActionStateVector2(moveOnJoystickAction);
+                    g_netTelemetry.stick_x = js.isActive ? js.currentState.x : 0.0f;
+                    g_netTelemetry.stick_y = js.isActive ? js.currentState.y : 0.0f;
+                }
+                pthread_mutex_unlock(&g_netMutex);
+                static bool prevBtnPressed = false;
+                if (useSimpleProfile == false) {
+                    XrActionStateBoolean btnState = GetActionStateBoolean(toggleAction);
+                    bool isPressed = (btnState.isActive && btnState.currentState);
+                    if (isPressed && !prevBtnPressed) {
+                        g_arMode = !g_arMode;
+                        ALOGD("INPUT: Режим переключён контроллером -> %s", g_arMode ? "AR" : "VR");
+                    }
+                    prevBtnPressed = isPressed;
+                }
                 // Haptics
                 // NOTE: using the values from the example in the spec
                 if (vibrateLeftState.changedSinceLastSync && vibrateLeftState.currentState) {
@@ -3368,7 +3609,32 @@ Native Activity
 //        }
 
             // Render the world-view layer (simple ground plane)
+            if (g_arMode && appState.PassthroughLayer != XR_NULL_HANDLE) {
+                XrCompositionLayerPassthroughFB ptLayer = {XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB};
+                ptLayer.flags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+                ptLayer.space = XR_NULL_HANDLE;
+                ptLayer.layerHandle = appState.PassthroughLayer;
+                appState.Layers[appState.LayerCount++].Passthrough = ptLayer;
+            }
             if (shouldRenderWorldLayer) {
+                // Если пришли свежие точки облака с ПК — заливаем в VBO видеокарты
+                pthread_mutex_lock(&g_pcMutex);
+                if (g_pcDirty && g_pcStagingCount > 0) {
+                    ovrGeometry *pc = &appState.Scene.PointCloud;
+                    GL(glBindBuffer(GL_ARRAY_BUFFER, pc->VertexBuffer));
+                    GL(glBufferSubData(GL_ARRAY_BUFFER,
+                                       offsetof(ovrPointCloudVertices, positions),
+                                       g_pcStagingCount * sizeof(float) * 4,
+                                       g_pcStaging.positions));
+                    GL(glBufferSubData(GL_ARRAY_BUFFER,
+                                       offsetof(ovrPointCloudVertices, colors),
+                                       g_pcStagingCount * sizeof(unsigned char) * 4,
+                                       g_pcStaging.colors));
+                    GL(glBindBuffer(GL_ARRAY_BUFFER, 0));
+                    pc->VertexCount = g_pcStagingCount;
+                    g_pcDirty = false;
+                }
+                pthread_mutex_unlock(&g_pcMutex);
                 ovrRenderer_RenderFrame(&appState.Renderer, &appState.Scene, &sceneMatrices);
 
                 XrCompositionLayerProjection projection_layer = {
@@ -3477,12 +3743,14 @@ Native Activity
 
             XrFrameEndInfo endFrameInfo = {XR_TYPE_FRAME_END_INFO};
             endFrameInfo.displayTime = frameState.predictedDisplayTime;
-            endFrameInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+            endFrameInfo.environmentBlendMode = g_arMode ? XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND : XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
             endFrameInfo.layerCount = appState.LayerCount;
             endFrameInfo.layers = layers;
 
             OXR(xrEndFrame(appState.Session, &endFrameInfo));
         }
+        g_netRunning = false;
+        pthread_join(netThread, NULL);
 
         ovrRenderer_Destroy(&appState.Renderer);
 
